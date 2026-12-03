@@ -180,7 +180,7 @@ final class BrowserStore: ObservableObject {
 
     /// Removes a folder; what it held moves up to its parent.
     func deleteFolder(_ id: UUID) {
-        guard let folder = folder(id) else { return }
+        guard let folder = self.folder(id) else { return }
         for index in bookmarks.indices where bookmarks[index].folderID == id { bookmarks[index].folderID = folder.parentID }
         for index in bookmarkFolders.indices where bookmarkFolders[index].parentID == id { bookmarkFolders[index].parentID = folder.parentID }
         bookmarkFolders.removeAll { $0.id == id }
@@ -211,7 +211,7 @@ final class BrowserStore: ObservableObject {
     func path(of folderID: UUID) -> String {
         var names: [String] = []
         var cursor: UUID? = folderID
-        while let id = cursor, let folder = folder(id) {
+        while let id = cursor, let folder = self.folder(id) {
             names.insert(folder.name, at: 0)
             cursor = folder.parentID
         }
