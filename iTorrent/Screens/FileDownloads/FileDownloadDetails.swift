@@ -251,7 +251,7 @@ struct FileDownloadDetailsView: View {
                             }
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.sBorder, lineWidth: 1))
                 }
                 .buttonStyle(PressedOpacityStyle())
                 .accessibilityLabel("Play video")
@@ -263,7 +263,7 @@ struct FileDownloadDetailsView: View {
                         .foregroundStyle(stateColor(item))
                         .frame(width: 64, height: 64)
                         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(stateColor(item).opacity(0.14)))
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.sBorder, lineWidth: 1))
                 }
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 6) {
@@ -470,7 +470,7 @@ struct FileDownloadDetailsView: View {
                     .contextMenu {
                         Button { model.copy(website.absoluteString) } label: { Label("Copy website", image: Icon.copy.assetName) }
                     }
-                    Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1).padding(.leading, 66)
+                    Rectangle().fill(Color.sDivider).frame(height: 1).padding(.leading, 66)
                     Button { model.refetch() } label: {
                         HStack(spacing: 10) {
                             if model.isRefetching {
@@ -502,7 +502,7 @@ struct FileDownloadDetailsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                        .strokeBorder(Color.sText3.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
                 )
             }
         }
@@ -553,12 +553,12 @@ struct FileDownloadDetailsView: View {
     private func card(_ radius: CGFloat) -> some View {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
             .fill(Color.sS1)
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.sBorder, lineWidth: 1))
     }
 }
 
 /// A quiet section title above a card.
-private struct DetailSectionTitle: View {
+struct DetailSectionTitle: View {
     let text: String
 
     init(_ text: String) { self.text = text }
@@ -572,7 +572,7 @@ private struct DetailSectionTitle: View {
 }
 
 /// The look of a round icon button, for menus that need a label instead of a Button.
-private struct DetailCircleLabel: View {
+struct DetailCircleLabel: View {
     let icon: Icon
     var size: CGFloat = 48
 
@@ -581,7 +581,7 @@ private struct DetailCircleLabel: View {
             .foregroundStyle(Color.sText)
             .frame(width: size, height: size)
             .background(Circle().fill(Color.sS2))
-            .overlay(Circle().strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
+            .overlay(Circle().strokeBorder(Color.sBorder, lineWidth: 1))
             .contentShape(Circle())
     }
 }
@@ -653,7 +653,7 @@ struct BoxLabel: View {
         .frame(maxWidth: .infinity)
         .frame(height: 48)
         .background(Capsule().fill(prominent ? Color.sMint : destructive ? Color.sCoral.opacity(0.12) : Color.sS2))
-        .overlay(Capsule().strokeBorder(Color.white.opacity(prominent ? 0 : 0.07), lineWidth: 1))
+        .overlay(Capsule().strokeBorder((prominent ? Color.clear : Color.sBorder), lineWidth: 1))
         .contentShape(Capsule())
     }
 }
@@ -691,7 +691,7 @@ struct InfoGrid: View {
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                if index > 0 { Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1).padding(.leading, 16) }
+                if index > 0 { Rectangle().fill(Color.sDivider).frame(height: 1).padding(.leading, 16) }
                 let long = row.1.count > 32
                 Group {
                     if long {
@@ -717,6 +717,6 @@ struct InfoGrid: View {
             }
         }
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.sS1))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.sBorder, lineWidth: 1))
     }
 }

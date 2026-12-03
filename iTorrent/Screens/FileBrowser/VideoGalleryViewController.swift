@@ -11,8 +11,7 @@ private struct GalleryVideo: Sendable {
     let modified: Date
 }
 
-final class VideoGalleryViewController: UICollectionViewController, UISearchResultsUpdating, ToolbarHidingProtocol {
-    private let search = UISearchController(searchResultsController: nil)
+final class VideoGalleryViewController: UICollectionViewController, ToolbarHidingProtocol {
     private var videos: [GalleryVideo] = []
     private var filtered: [GalleryVideo] = []
     private var scopedURLs: [URL] = []
@@ -57,10 +56,6 @@ final class VideoGalleryViewController: UICollectionViewController, UISearchResu
         super.viewDidLoad()
         collectionView.backgroundColor = SColor.bg
         collectionView.register(VideoGalleryCell.self, forCellWithReuseIdentifier: "video")
-        search.searchResultsUpdater = self
-        search.obscuresBackgroundDuringPresentation = false
-        search.searchBar.placeholder = "Search all videos"
-        navigationItem.searchController = search
         definesPresentationContext = true
         navigationItem.largeTitleDisplayMode = .never
         selectButton.primaryAction = UIAction(title: "Select") { [weak self] _ in self?.toggleSelection() }
@@ -157,20 +152,16 @@ final class VideoGalleryViewController: UICollectionViewController, UISearchResu
         return result
     }
 
-    func updateSearchResults(for searchController: UISearchController) { applyFilter() }
-
     private func applyFilter() {
-        let query = search.searchBar.text ?? ""
-        filtered = videos.filter { query.isEmpty || $0.url.lastPathComponent.localizedStandardContains(query) }.sorted {
+        filtered = videos.sorted {
             if newestFirst, $0.modified != $1.modified { return $0.modified > $1.modified }
             return $0.url.lastPathComponent.localizedStandardCompare($1.url.lastPathComponent) == .orderedAscending
         }
         updateActions()
         collectionView.reloadData()
         if filtered.isEmpty {
-            collectionView.backgroundView = query.isEmpty
-                ? StashEmptyView(icon: .film, title: "No videos yet", message: "Finished videos from every download folder appear here.")
-                : StashEmptyView(icon: .search, title: "No matches", message: "No videos match “\(query)”.")
+            collectionView.backgroundView = StashEmptyView(icon: .film, title: "No videos yet",
+                                                           message: "Finished videos from every download folder appear here.")
         } else { collectionView.backgroundView = nil }
     }
 
@@ -252,7 +243,7 @@ final class VideoGalleryViewController: UICollectionViewController, UISearchResu
             return snapshot.files.contains { paths.contains(root.appendingPathComponent($0.path).standardizedFileURL) }
         }
         var message = all
-            ? "Permanently delete all \(targets.count) videos in the gallery, including videos outside the current search?"
+            ? "Permanently delete all \(targets.count) videos in the gallery?"
             : "Permanently delete \(targets.count) selected video\(targets.count == 1 ? "" : "s") from your device?"
         if hasTorrents {
             message += "\n\nTorrents containing these videos will be removed from Downloads to prevent them being downloaded again. Any in-progress downloads in those torrents will stop. Other files in those torrents will be kept."

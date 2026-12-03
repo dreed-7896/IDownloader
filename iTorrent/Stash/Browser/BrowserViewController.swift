@@ -78,7 +78,13 @@ final class BrowserViewController: UIViewController {
             .sink { [weak self] tabs in self?.updateTabsButton(count: tabs.count) }
             .store(in: &subscriptions)
         NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
-            .sink { [weak self] _ in self?.session.save() }
+            .sink { [weak self] _ in
+                self?.session.save()
+                BrowserStore.shared.noteLeftApp()
+            }
+            .store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
+            .sink { [weak self] _ in self?.autoClearIfDue() }
             .store(in: &subscriptions)
         let store = BrowserStore.shared
         Publishers.CombineLatest(store.$adBlockEnabled, store.$adBlockAllowlist).dropFirst()
@@ -88,8 +94,8 @@ final class BrowserViewController: UIViewController {
         store.$darkPages.dropFirst().removeDuplicates()
             .sink { [weak self] enabled in self?.applyDarkPages(enabled) }
             .store(in: &subscriptions)
-        AppRootController.current?.$activeDownloads.receive(on: DispatchQueue.main)
-            .sink { [weak self] count in self?.updateDownloadsBadge(count) }
+        AppRootController.current?.$downloadSpeed.receive(on: DispatchQueue.main)
+            .sink { [weak self] speed in self?.updateDownloadsBadge(speed) }
             .store(in: &subscriptions)
         AppRootController.current?.$downloadProgress.receive(on: DispatchQueue.main)
             .sink { [weak self] progress in self?.updateDownloadsRing(progress) }
@@ -101,14 +107,22 @@ final class BrowserViewController: UIViewController {
 
     override var preferredStatusBarStyle: UIStatusBarStyle { statusBarStyle }
 
-    /// Colors the area under the status bar from the page (theme-color meta tag, else its background).
+    /// Colors the area under the status bar from the page (theme-color meta tag, else its background),
+    /// and the area around the dock from the page's background, so the page runs edge to edge.
     private func updateStatusBackdrop() {
         var color: UIColor = SColor.bg
-        if let tab = session.selected, !tab.isHome, tab.isWebViewLoaded, tab.webView === shownWebView {
+        var surround: UIColor = SColor.bg
+        if let tab = session.selected, !tab.isHome, tab.isWebViewLoaded, tab.webView === shownWebView, startPage == nil {
             color = tab.webView.themeColor ?? tab.webView.underPageBackgroundColor ?? SColor.bg
+            surround = tab.webView.underPageBackgroundColor ?? tab.webView.themeColor ?? SColor.bg
         }
         let resolved = color.resolvedColor(with: traitCollection)
-        UIView.animate(withDuration: 0.2) { self.statusBackdrop.backgroundColor = resolved }
+        let resolvedSurround = surround.resolvedColor(with: traitCollection)
+        UIView.animate(withDuration: 0.2) {
+            self.statusBackdrop.backgroundColor = resolved
+            self.view.backgroundColor = resolvedSurround
+            self.contentView.backgroundColor = resolvedSurround
+        }
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
         resolved.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
         let light = 0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.6
@@ -117,6 +131,16 @@ final class BrowserViewController: UIViewController {
             statusBarStyle = style
             setNeedsStatusBarAppearanceUpdate()
         }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
+        // Layer colors don't follow light/dark on their own.
+        downloadsRing.strokeColor = SColor.mint.resolvedColor(with: traitCollection).cgColor
+        addressBox.layer.borderColor = isEditingAddress ? view.tintColor.cgColor : UIColor.clear.cgColor
+        updateStatusBackdrop()
+        updateTabsButton(count: session.tabs.count)
     }
 
     override func viewDidLayoutSubviews() {
@@ -164,9 +188,9 @@ final class BrowserViewController: UIViewController {
         dock.layer.cornerRadius = 26
         dock.layer.cornerCurve = .continuous
         dock.layer.borderWidth = 1
-        dock.layer.borderColor = UIColor.white.withAlphaComponent(0.07).cgColor
-        dock.layer.shadowColor = UIColor.black.cgColor
-        dock.layer.shadowOpacity = 0.45
+        dock.borderColor = SColor.border
+        dock.shadowColor = SColor.shadow
+        dock.layer.shadowOpacity = 1
         dock.layer.shadowRadius = 18
         dock.layer.shadowOffset = CGSize(width: 0, height: 6)
         dock.translatesAutoresizingMaskIntoConstraints = false
@@ -193,7 +217,7 @@ final class BrowserViewController: UIViewController {
         }])
 
         let divider = UIView()
-        divider.backgroundColor = UIColor.white.withAlphaComponent(0.1)
+        divider.backgroundColor = SColor.divider
         divider.translatesAutoresizingMaskIntoConstraints = false
 
         addressField.placeholder = "Search or enter address"
@@ -256,10 +280,12 @@ final class BrowserViewController: UIViewController {
         backButton.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(backLongPress(_:))))
         tabsButton.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(tabsLongPress(_:))))
 
-        downloadsBadge.font = SFont.ui(10, .bold) ?? .systemFont(ofSize: 10, weight: .bold)
+        downloadsBadge.font = SFont.ui(9, .bold) ?? .systemFont(ofSize: 9, weight: .bold)
         downloadsBadge.textAlignment = .center
         downloadsBadge.isHidden = true
-        downloadsBadge.layer.cornerRadius = 9
+        downloadsBadge.backgroundColor = SColor.mint
+        downloadsBadge.textColor = SColor.onAccent
+        downloadsBadge.layer.cornerRadius = 7.5
         downloadsBadge.layer.masksToBounds = true
         downloadsBadge.translatesAutoresizingMaskIntoConstraints = false
         downloadsButton.addSubview(downloadsBadge)
@@ -309,10 +335,10 @@ final class BrowserViewController: UIViewController {
             progressView.bottomAnchor.constraint(equalTo: addressBox.bottomAnchor),
             progressView.heightAnchor.constraint(equalToConstant: 2.5),
 
-            downloadsBadge.leadingAnchor.constraint(equalTo: downloadsButton.centerXAnchor, constant: 4),
-            downloadsBadge.centerYAnchor.constraint(equalTo: downloadsButton.centerYAnchor, constant: -10),
-            downloadsBadge.heightAnchor.constraint(equalToConstant: 18),
-            downloadsBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 18)
+            downloadsBadge.leadingAnchor.constraint(equalTo: downloadsButton.centerXAnchor, constant: 3),
+            downloadsBadge.centerYAnchor.constraint(equalTo: downloadsButton.centerYAnchor, constant: -11),
+            downloadsBadge.heightAnchor.constraint(equalToConstant: 15),
+            downloadsBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 15)
         ])
         updateTabsButton(count: session.tabs.count)
     }
@@ -381,7 +407,7 @@ final class BrowserViewController: UIViewController {
 
     private func buildSuggestions() {
         suggestionsView.backgroundColor = SColor.bg
-        suggestionsView.separatorColor = UIColor.white.withAlphaComponent(0.06)
+        suggestionsView.separatorColor = SColor.divider
         suggestionsView.separatorInset = UIEdgeInsets(top: 0, left: 60, bottom: 0, right: 0)
         suggestionsView.sectionHeaderTopPadding = 0
         suggestionsView.keyboardDismissMode = .onDrag
@@ -432,12 +458,24 @@ final class BrowserViewController: UIViewController {
         tabsButton.accessibilityValue = "\(count) tabs"
     }
 
-    private func updateDownloadsBadge(_ count: Int) {
-        downloadsBadge.isHidden = count == 0
-        downloadsBadge.text = count > 9 ? " 9+ " : " \(count) "
-        // Fixed colors: the dock's tint isn't resolved before the view is on screen.
-        downloadsBadge.backgroundColor = SColor.mint
-        downloadsBadge.textColor = SColor.onAccent
+    /// The combined download speed over the Downloads button (hidden when nothing is transferring).
+    private func updateDownloadsBadge(_ speed: UInt64) {
+        downloadsBadge.isHidden = speed == 0
+        downloadsBadge.text = speed == 0 ? nil : " \(Self.compactSpeed(speed)) "
+        downloadsButton.accessibilityValue = speed == 0 ? nil : "\(Self.compactSpeed(speed)) per second"
+    }
+
+    /// "850 KB/s", "1.2 MB/s", "12 MB/s".
+    static func compactSpeed(_ bytesPerSecond: UInt64) -> String {
+        let units = ["B", "KB", "MB", "GB"]
+        var value = Double(bytesPerSecond)
+        var unit = 0
+        while value >= 1000, unit < units.count - 1 {
+            value /= 1024
+            unit += 1
+        }
+        let number = value < 10 && unit > 0 ? String(format: "%.1f", value) : String(Int(value.rounded()))
+        return "\(number) \(units[unit])/s"
     }
 
     private func updateShield() {
@@ -581,6 +619,7 @@ final class BrowserViewController: UIViewController {
                 startPage?.rootView = makeStartPage(isPrivate: tab.isPrivate)
             }
             contentView.bringSubviewToFront(startPage!.view)
+            startPage?.view.backgroundColor = SColor.bg
         } else if let startPage {
             startPage.willMove(toParent: nil)
             startPage.view.removeFromSuperview()
@@ -619,6 +658,7 @@ final class BrowserViewController: UIViewController {
             webView.scrollView.refreshControl = refresh
         }
         shownWebView = webView
+        tab.playHandler = { [weak self] tab, body, frame in self?.playVideo(from: tab, message: body, frame: frame) }
         lastScrollOffset = webView.scrollView.contentOffset.y
         themeObservations = [
             webView.observe(\.themeColor, options: [.new]) { [weak self] _, _ in
@@ -989,6 +1029,9 @@ final class BrowserViewController: UIViewController {
         let view = LibraryView(initialSection: section, onOpen: { [weak self] url in
             hostRef?.dismiss(animated: true)
             self?.open(url)
+        }, onOpenInNewTab: { [weak self] url in
+            hostRef?.dismiss(animated: true)
+            self?.open(url, inNewTab: true)
         }, onClose: { hostRef?.dismiss(animated: true) })
         let host = UIHostingController(rootView: view)
         hostRef = host
@@ -1045,10 +1088,76 @@ final class BrowserViewController: UIViewController {
         }
     }
 
+    /// Dark pages: sites with their own dark theme get it (prefers-color-scheme), others get their
+    /// colors remapped by `DarkPages`. Switching applies to open pages without reloading them.
     private func applyDarkPages(_ enabled: Bool) {
         for tab in session.tabs where tab.isWebViewLoaded {
+            tab.webView.overrideUserInterfaceStyle = enabled ? .dark : .unspecified
             PageScripts.install(on: tab.webView.configuration.userContentController)
-            tab.webView.evaluateJavaScript(enabled ? PageScripts.darkPages : PageScripts.removeDarkPages)
+            tab.webView.evaluateJavaScript(DarkPages.toggle(enabled), in: nil, in: .page) { _ in }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.updateStatusBackdrop() }
+    }
+
+    // MARK: - Auto-clear
+
+    /// Clears history (and closes tabs) when the app was away longer than the chosen time.
+    private func autoClearIfDue() {
+        let store = BrowserStore.shared
+        guard store.autoClearIsDue() else { return }
+        store.clearHistory()
+        if store.autoClearClosesTabs {
+            if presentedViewController is UIHostingController<TabsView> || presentedViewController is UIHostingController<LibraryView> {
+                dismiss(animated: false)
+            }
+            addressField.resignFirstResponder()
+            session.closeAll()
+            showSelectedTab()
+        }
+    }
+
+    // MARK: - Drift player
+
+    /// A video the user started on the page plays in Drift's player instead.
+    private func playVideo(from tab: BrowserTab, message body: [String: Any], frame: WKFrameInfo) {
+        guard BrowserStore.shared.opensVideosInPlayer, tab === session.selected, !tab.isHome,
+              presentedViewController == nil, view.window != nil else { return }
+        let direct = (body["url"] as? String).flatMap(URL.init(string:)).flatMap {
+            ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil
+        }
+        let frameURL = (body["frame"] as? String).flatMap(URL.init(string:))
+        let pageTitle = (body["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let title = tab.title.isEmpty ? pageTitle : tab.title
+        var media: DetectedMedia?
+        if let direct {
+            media = tab.media.first { $0.url == direct } ?? DetectedMedia(url: direct, kind: .file, frame: frameURL, pageTitle: title)
+        } else {
+            // A stream the page plays from a blob: use what Drift found on the page (HLS first).
+            media = tab.media.first { $0.kind == .hls } ?? tab.media.first { $0.kind == .file }
+        }
+        guard var media else { return }
+        if media.poster == nil, let poster = (body["poster"] as? String).flatMap(URL.init(string:)),
+           ["http", "https"].contains(poster.scheme?.lowercased() ?? "") {
+            media.poster = poster
+        }
+        tab.webView.evaluateJavaScript(PlayerHandoff.pauseVideos, in: frame, in: .page) { _ in }
+        let start = (body["time"] as? Double) ?? (body["time"] as? NSNumber)?.doubleValue ?? 0
+        let item = media
+        Task { @MainActor in
+            let headers = await tab.downloadHeaders(for: item, includeCookies: false)
+            guard self.presentedViewController == nil else { return }
+            let config = VLCPlayerViewModel.Config(
+                url: item.url, torrentPair: nil, headers: headers, startTime: start, title: title,
+                downloadAction: item.canDownload ? { [weak self, weak tab] in
+                    guard let self, let tab else { return }
+                    self.download(item, from: tab)
+                } : nil
+            )
+            let model = VLCPlayerViewModel(with: config)
+            let navigation = BaseNavigationController()
+            navigation.viewControllers = [model.resolveVC()]
+            navigation.modalPresentationStyle = .fullScreen
+            self.present(navigation, animated: true)
         }
     }
 
@@ -1065,8 +1174,10 @@ final class BrowserViewController: UIViewController {
             let headers = await tab.downloadHeaders(for: media, includeCookies: media.kind == .file)
             let title = tab.title.isEmpty ? media.pageTitle : tab.title
             let page = tab.url.flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
+            var poster = media.poster
+            if poster == nil { poster = await tab.pageImage() }
             let id = FileDownloadService.shared.add(media.url, page: tab.isPrivate ? nil : page, title: title,
-                                                    kind: media.kind == .hls ? .hls : .file, headers: headers)
+                                                    kind: media.kind == .hls ? .hls : .file, headers: headers, poster: poster)
             if id != nil {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 toast("Saving to Downloads", action: "View") { AppRootController.current?.showDownloads() }
@@ -1326,14 +1437,20 @@ extension BrowserViewController: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         session.tab(for: webView)?.captureUserAgent()
-        if webView === shownWebView { setDockCollapsed(false) }
+        if webView === shownWebView {
+            setDockCollapsed(false)
+            updateStatusBackdrop()
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let tab = session.tab(for: webView), let url = webView.url else { return }
         tab.captureIcon()
         if !tab.isPrivate { BrowserStore.shared.record(title: webView.title, url: url) }
-        if webView === shownWebView { refreshSavedSnapshot(for: tab, url: url) }
+        if webView === shownWebView {
+            refreshSavedSnapshot(for: tab, url: url)
+            updateStatusBackdrop()
+        }
         session.save()
     }
 

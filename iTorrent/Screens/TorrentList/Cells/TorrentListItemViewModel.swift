@@ -52,7 +52,9 @@ class TorrentListItemViewModel: BaseViewModelWith<TorrentHandle>, MvvmSelectable
 
     /// The saved file, for a thumbnail: completed videos and images only.
     var thumbnailURL: URL? {
-        guard let fileID, let file, file.state == .completed else { return nil }
+        guard let fileID, let file else { return nil }
+        // The site's poster shows from the start; the saved file once it's complete.
+        guard file.state == .completed else { return PosterStore.shared.posterFile(for: fileID) }
         let ext = fileExtension
         guard ThumbnailProvider.videoExtensions.contains(ext) || Self.imageExtensions.contains(ext) else { return nil }
         return FileDownloadService.shared.fileURL(fileID)

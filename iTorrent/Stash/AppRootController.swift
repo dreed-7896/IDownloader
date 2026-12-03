@@ -34,10 +34,12 @@ final class AppRootController: UIViewController {
 
     let browser = BrowserViewController()
     let downloads: DownloadsNavigationController
-    /// Running downloads, shown as a badge on the browser's Downloads button.
+    /// Running downloads.
     @Published private(set) var activeDownloads = 0
     /// Combined progress of running downloads (0...1), or nil when nothing with a known size is running.
     @Published private(set) var downloadProgress: Double?
+    /// Combined download speed of everything running (bytes per second), shown on the Downloads button.
+    @Published private(set) var downloadSpeed: UInt64 = 0
     private var subscriptions = Set<AnyCancellable>()
 
     init(downloadsRoot: UIViewController) {
@@ -89,6 +91,9 @@ final class AppRootController: UIViewController {
                     total += Double(handle.snapshot.totalWanted)
                 }
                 self?.downloadProgress = total > 0 ? min(1, done / total) : nil
+                let fileSpeed = files.filter(\.isActive).reduce(UInt64(0)) { $0 + $1.speed }
+                let torrentSpeed = torrents.reduce(UInt64(0)) { $0 + UInt64($1.snapshot.downloadRate) }
+                self?.downloadSpeed = fileSpeed + torrentSpeed
             }
             .store(in: &subscriptions)
     }

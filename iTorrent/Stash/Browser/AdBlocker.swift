@@ -2,11 +2,14 @@
 //  AdBlocker.swift
 //  Drift
 //
-//  Blocks ads three ways:
-//  1. Network: a WebKit content blocker built from ~3,600 ad, tracker and video-ad servers
-//     (bundled, refreshed weekly from the Peter Lowe list), so ad requests never load.
+//  Blocks ads four ways:
+//  1. Network: a WebKit content blocker built from ad, tracker, pop-under and video-ad servers
+//     (bundled lists, refreshed weekly from Peter Lowe's and AdAway's lists), plus ad-script
+//     paths that pop-under networks serve from ever-changing domains.
 //  2. Cosmetic: common ad containers are hidden so pages don't keep empty boxes.
-//  3. Scripts: YouTube's ad data is stripped from player responses and leftover ads are skipped.
+//  3. Scripts: YouTube's ad data is stripped from player responses and leftover ads are skipped;
+//     invisible full-page links that hijack the first tap (pop-unders) are removed.
+//  4. Pop-ups and ad redirects are blocked by the browser itself (see BrowserViewController).
 //  Cross-site pop-ups are blocked by the browser itself (see BrowserViewController).
 //  Sites the user turns it off for are exempted from all three.
 //
@@ -22,24 +25,42 @@ enum AdBlocker {
             .appendingPathComponent("Browser", isDirectory: true).appendingPathComponent("adhosts.txt")
     }
 
+    /// Plain domain lists and hosts files ("0.0.0.0 ads.example.com") alike.
     private static func parse(_ text: String) -> Set<String> {
-        Set(text.split(whereSeparator: \.isNewline).compactMap { line -> String? in
-            let host = line.trimmingCharacters(in: .whitespaces).lowercased()
-            guard !host.isEmpty, !host.hasPrefix("#"), host.contains("."), !host.contains(" ") else { return nil }
+        let addresses: Set<String> = ["0.0.0.0", "127.0.0.1", "::1", "::"]
+        let ignored: Set<String> = ["localhost", "localhost.localdomain", "local", "broadcasthost", "0.0.0.0"]
+        return Set(text.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+            var content = line.trimmingCharacters(in: .whitespaces)
+            if let hash = content.firstIndex(of: "#") { content = String(content[..<hash]) }
+            let parts = content.split(whereSeparator: { $0 == " " || $0 == "\t" }).map { $0.lowercased() }
+            guard let first = parts.first else { return nil }
+            let host = addresses.contains(first) ? (parts.count > 1 ? parts[1] : "") : first
+            guard host.contains("."), !ignored.contains(host), !host.hasPrefix("."), !host.contains("/") else { return nil }
             return host
         })
     }
 
-    /// Bundled hosts plus the latest downloaded list.
+    private static func bundled(_ name: String) -> String? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "txt")
+            ?? Bundle.main.url(forResource: name, withExtension: "txt", subdirectory: "Resources") else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
+
+    /// Bundled hosts plus the latest downloaded lists.
     static let hosts: Set<String> = {
         var result = Set<String>()
-        if let url = Bundle.main.url(forResource: "adhosts", withExtension: "txt")
-            ?? Bundle.main.url(forResource: "adhosts", withExtension: "txt", subdirectory: "Resources"),
-           let text = try? String(contentsOf: url, encoding: .utf8) {
-            result = parse(text)
-        }
+        for name in ["adhosts", "adhosts-extra"] { if let text = bundled(name) { result.formUnion(parse(text)) } }
         if let text = try? String(contentsOf: updatedHostsURL, encoding: .utf8) { result.formUnion(parse(text)) }
-        return result
+        // A host whose parent is listed is already covered by the parent's rule.
+        return result.filter { host in
+            var parent = host
+            while let dot = parent.firstIndex(of: ".") {
+                parent = String(parent[parent.index(after: dot)...])
+                guard parent.contains(".") else { return true }
+                if result.contains(parent) { return false }
+            }
+            return true
+        }
     }()
 
     /// True when `host` or one of its parent domains is an ad server.
@@ -53,20 +74,28 @@ enum AdBlocker {
         }
     }
 
-    /// Downloads a fresh server list at most once a week. It takes effect on the next launch.
+    /// Downloads fresh server lists at most once a week. They take effect on the next launch.
     static func refreshListIfNeeded() {
-        let key = "browser.adHostsUpdated"
+        let key = "browser.adHostsUpdated.v2"
         let last = UserDefaults.standard.object(forKey: key) as? Date ?? .distantPast
-        guard Date().timeIntervalSince(last) > 7 * 24 * 3600,
-              let url = URL(string: "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=nohtml&showintro=0&mimetype=plaintext")
-        else { return }
+        guard Date().timeIntervalSince(last) > 7 * 24 * 3600 else { return }
+        let sources = [
+            "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=nohtml&showintro=0&mimetype=plaintext",
+            "https://adaway.org/hosts.txt"
+        ].compactMap(URL.init(string:))
         Task.detached(priority: .background) {
-            guard let result = try? await URLSession.shared.data(from: url),
-                  (result.1 as? HTTPURLResponse)?.statusCode == 200 else { return }
-            let data = result.0
-            guard let text = String(data: data, encoding: .utf8), parse(text).count > 1000 else { return }
+            var combined = Set<String>()
+            for url in sources {
+                guard let result = try? await URLSession.shared.data(from: url),
+                      (result.1 as? HTTPURLResponse)?.statusCode == 200,
+                      let text = String(data: result.0, encoding: .utf8) else { continue }
+                let hosts = parse(text)
+                if hosts.count > 1000 { combined.formUnion(hosts) }
+            }
+            guard combined.count > 1000 else { return }
+            let text = combined.sorted().joined(separator: "\n")
             try? FileManager.default.createDirectory(at: updatedHostsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: updatedHostsURL, options: .atomic)
+            try? Data(text.utf8).write(to: updatedHostsURL, options: .atomic)
             UserDefaults.standard.set(Date(), forKey: key)
         }
     }
@@ -80,7 +109,23 @@ enum AdBlocker {
         ".adunit", "amp-ad", "amp-embed[type=\"taboola\"]", "amp-sticky-ad", "[id^=\"taboola-\"]", ".trc_rbox_container",
         ".OUTBRAIN", "[data-widget-id^=\"outbrain\"]", ".ob-widget", "iframe[src*=\"doubleclick.net\"]",
         "iframe[src*=\"googlesyndication.com\"]", "iframe[src*=\"amazon-adsystem.com\"]", "[aria-label=\"Advertisement\"]",
-        "[aria-label=\"advertisement\"]", ".mgbox", "[id^=\"mgid_\"]", ".sponsored-ad", "#player-ads", ".video-ads"
+        "[aria-label=\"advertisement\"]", ".mgbox", "[id^=\"mgid_\"]", ".sponsored-ad", "#player-ads", ".video-ads",
+        ".ad_banner", ".adBanner", ".ads-banner", ".ad-wrapper", ".ad-box", ".adbox", ".ad_container", ".adslot", ".ad-placeholder",
+        ".adsense", ".advert", ".advertising", ".native-ad", ".GoogleActiveViewElement", "[data-ad-module]", "[data-ad-name]",
+        "[data-ad-placement]", "[data-google-av-cxn]", "[id^=\"ezoic-pub-ad\"]", ".ezoic-ad", ".adthrive", ".adthrive-ad",
+        "[id^=\"AdThrive_\"]", ".mv-ad-box", "[id^=\"mv-ad\"]", ".taboola", "[id*=\"taboola\"]", ".outbrain",
+        "a[href*=\"//ad.doubleclick.net/\"]", "a[href*=\"googleadservices.com/pagead\"]", "iframe[src*=\"/ads/\"]",
+        "iframe[id^=\"google_ads\"]", "iframe[src*=\"adsterra\"]", "iframe[src*=\"exoclick\"]", "iframe[src*=\"juicyads\"]",
+        "[class^=\"adsbygoogle\"]", "div[id^=\"adngin-\"]", "div[id^=\"gpt-ad\"]", "div[id^=\"ad_unit\"]", ".fc-ab-root",
+        "#ad_position_box", ".ad-sticky", ".sticky-ads", ".ad-footer", ".footer-ad", ".header-ad", ".sidebar-ad", ".in-article-ad",
+        "[class*=\"AdSlot\"]", "[id*=\"AdSlot\"]", ".adsbyvli", "[data-adbridg-ad-class]", ".pb-slot", ".htl-ad"
+    ]
+
+    /// Ad scripts served from ever-changing domains, recognised by their path. Third-party requests only.
+    private static let pathFilters = [
+        "/afu\\.php\\?", "/ntfc\\.php\\?", "/invoke\\.js", "/pagead/js/adsbygoogle\\.js", "/adsbygoogle\\.js",
+        "/show_ads\\.js", "/prebid[0-9.]*(\\.min)?\\.js", "/pop(under)?\\.min\\.js", "/popunder[^/]*\\.js",
+        "/vast\\.php\\?", "/watch\\.[0-9]+\\.js", "/ad_status\\.js", "/pubads_impl", "/ima3\\.js", "/ima3_dai\\.js"
     ]
 
     private static let youtubeHide = [
@@ -95,6 +140,9 @@ enum AdBlocker {
         var rules: [[String: Any]] = hosts.sorted().map { host -> [String: Any] in
             let escaped = host.replacingOccurrences(of: ".", with: "\\.").replacingOccurrences(of: "-", with: "\\-")
             return ["trigger": ["url-filter": "^https?://([^/]*\\.)?" + escaped + "[:/]"], "action": ["type": "block"]]
+        }
+        for filter in pathFilters {
+            rules.append(["trigger": ["url-filter": filter, "load-type": ["third-party"]], "action": ["type": "block"]])
         }
         rules.append(["trigger": ["url-filter": ".*"], "action": ["type": "css-display-none", "selector": genericHide.joined(separator: ",")]])
         rules.append(["trigger": ["url-filter": ".*", "if-domain": ["*youtube.com"]],
@@ -113,7 +161,7 @@ enum AdBlocker {
     static func ruleList(allowlist: [String]) async -> WKContentRuleList? {
         let sortedList = allowlist.sorted()
         let signature = "\(hosts.count)-" + sortedList.joined(separator: ",")
-        let identifier = "DriftAdBlock.v2." + stableHash(signature)
+        let identifier = "DriftAdBlock.v3." + stableHash(signature)
         if let cached = cache[identifier] { return cached }
         guard let store = WKContentRuleListStore.default() else { return nil }
         let existing: WKContentRuleList? = await withCheckedContinuation { continuation in
@@ -183,18 +231,41 @@ enum PageScripts {
         """
     }
 
-    static let darkPages = """
+    /// Removes invisible full-page links that open an ad on the first tap (pop-unders, tab-unders).
+    static let tapGuardSource = #"""
     (function () {
-      if (document.getElementById("drift-dark")) { return; }
-      var style = document.createElement("style");
-      style.id = "drift-dark";
-      style.textContent = "html{filter:invert(0.9) hue-rotate(180deg)!important;background:#fff!important}" +
-        "img,video,picture,canvas,iframe,embed,object,svg image,[style*='background-image']{filter:invert(1) hue-rotate(180deg)!important}";
-      (document.head || document.documentElement).appendChild(style);
+      if (window.__driftTapGuard) { return; }
+      window.__driftTapGuard = true;
+      function crossSite(a) {
+        try {
+          var host = new URL(a.href, location.href).hostname.split(".").slice(-2).join(".");
+          return host !== location.hostname.split(".").slice(-2).join(".");
+        } catch (e) { return false; }
+      }
+      function invisible(el, style) {
+        if (parseFloat(style.opacity) < 0.1) { return true; }
+        var bg = style.backgroundColor;
+        var clear = bg === "transparent" || /rgba\([^)]*,\s*0\)$/.test(bg);
+        return clear && style.backgroundImage === "none" && !el.querySelector("img,video,picture,svg,canvas") && !(el.textContent || "").trim();
+      }
+      document.addEventListener("pointerdown", function (event) {
+        var el = event.target;
+        for (var depth = 0; el && el !== document.body && depth < 4; depth += 1, el = el.parentElement) {
+          if (el.tagName !== "A" || !el.href || !crossSite(el)) { continue; }
+          var style = getComputedStyle(el);
+          if (style.position !== "fixed" && style.position !== "absolute") { continue; }
+          var rect = el.getBoundingClientRect();
+          var covers = rect.width * rect.height > window.innerWidth * window.innerHeight * 0.4;
+          if (covers && invisible(el, style)) {
+            el.remove();
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            return;
+          }
+        }
+      }, true);
     })();
-    """
-
-    static let removeDarkPages = "(function(){var s=document.getElementById('drift-dark');if(s){s.remove();}})();"
+    """#
 
     /// The page's best icon: apple-touch-icon, else the largest declared favicon.
     static let bestIcon = """
@@ -209,17 +280,26 @@ enum PageScripts {
     })();
     """
 
+    /// The tap guard, skipped on sites where the user allowed ads.
+    static func tapGuard(allowlist: [String]) -> String {
+        let sites = allowlist.map { "\"\($0)\"" }.joined(separator: ",")
+        return "if (![\(sites)].some(function (s) { var h = location.hostname.replace(/^(www|m)\\./, \"\"); return h === s || h.endsWith(\".\" + s); })) {\n" + tapGuardSource + "\n}"
+    }
+
     /// Installs the sniffer, ad scripts and dark pages on a content controller (replacing earlier ones).
     static func install(on controller: WKUserContentController) {
         let store = BrowserStore.shared
         controller.removeAllUserScripts()
         controller.addUserScript(MediaSniffer.userScript)
+        controller.addUserScript(PlayerHandoff.userScript)
         if store.adBlockEnabled {
             controller.addUserScript(WKUserScript(source: youtube(allowlist: store.adBlockAllowlist),
                                                   injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            controller.addUserScript(WKUserScript(source: tapGuard(allowlist: store.adBlockAllowlist),
+                                                  injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         if store.darkPages {
-            controller.addUserScript(WKUserScript(source: darkPages, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            controller.addUserScript(WKUserScript(source: DarkPages.startScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
     }
 }

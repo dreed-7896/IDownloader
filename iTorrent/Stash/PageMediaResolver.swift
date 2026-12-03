@@ -15,6 +15,8 @@ enum PageMediaResolver {
         var title: String?
         /// The shared URL serves a web page rather than a file.
         var isPage: Bool
+        /// The page's picture for its video (og:image / twitter:image), used as the thumbnail.
+        var image: URL?
     }
 
     static let mediaExtensions: Set<String> = ["mp4", "m4v", "mov", "webm", "mkv", "avi", "flv", "wmv", "3gp", "ts", "mpg", "mpeg", "ogv"]
@@ -50,7 +52,7 @@ enum PageMediaResolver {
             }
             let html = String(decoding: data, as: UTF8.self)
             let base = response.url ?? page
-            return Result(media: bestMedia(in: html, base: base), title: title(in: html), isPage: true)
+            return Result(media: bestMedia(in: html, base: base), title: title(in: html), isPage: true, image: image(in: html, base: base))
         } catch {
             return Result(media: nil, title: nil, isPage: false)
         }
@@ -90,6 +92,14 @@ enum PageMediaResolver {
     static func title(in html: String) -> String? {
         let value = metaContents(html, key: "og:title").first ?? matches(html, #"<title[^>]*>([^<]{1,300})</title>"#, group: 1).first
         return value.map { decodeEntities($0).trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    static func image(in html: String, base: URL) -> URL? {
+        let value = ["og:image:secure_url", "og:image", "twitter:image", "twitter:image:src", "thumbnailurl"]
+            .lazy.compactMap { metaContents(html, key: $0).first }.first
+        guard let value else { return nil }
+        let url = URL(string: decodeEntities(value).trimmingCharacters(in: .whitespacesAndNewlines), relativeTo: base)?.absoluteURL
+        return ["http", "https"].contains(url?.scheme?.lowercased() ?? "") ? url : nil
     }
 
     private static func metaContents(_ html: String, key: String) -> [String] {

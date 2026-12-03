@@ -20,19 +20,25 @@ Every successful build on `main` publishes a new IPA; the combined source picks 
 
 ## Browser
 
-- One bottom dock: address bar with the ad-block shield, then Back, Forward/Home, Menu, Downloads (with a running-downloads badge) and Tabs. It tucks away while you scroll down and sits on the keyboard while you type
-- Start page and bookmarks show page snapshots (taken when you save a page and refreshed when you visit it); history shows site icons
+- One bottom dock: address bar with the ad-block shield, then Back, Forward/Home, Menu, Downloads (showing the combined download speed) and Tabs. The status bar and the area around the dock take the page's own colors. It tucks away while you scroll down and sits on the keyboard while you type
+- Start page: square page thumbnails of your favorite sites, centered on screen
+- Bookmarks in folders (create, rename, move, delete), shown as square page thumbnails (taken when you save a page and refreshed when you visit it); history shows site icons
+- Dark pages: sites with their own dark theme use it, other pages get their colors remapped (no inverting); switching applies to open pages right away
+- Optional auto-clear: history is cleared (and tabs closed) when you come back after a chosen time away
+- Videos you start on a page play in Drift's player (resuming where the page was), with a Download button
 - Menu sheet: ad blocker for this site, desktop site, dark pages, private tab, find on page, bookmarks, history, downloads, files, settings, search engine (Google, DuckDuckGo, Bing, Brave), clear browsing data
+- Settings are grouped: Appearance, Browser, Downloads (with a separate Torrents page for seeding, upload speed and network), Storage, Privacy & security, File sharing
 - Tabs and private tabs: swipe the address bar left/right to switch tabs, hold the tabs button to open a new tab; long-press Back for history, pull to refresh
 - Long-press a link to open it in a new or private tab, download it or bookmark it
 - Address suggestions with a Search/Go row, bookmarks and history with site icons
-- The status bar takes the website's own color, like Safari; the dock's Downloads button shows a live progress ring
+- The dock's Downloads button shows a live progress ring
 
 ### Ad blocker
 
 On by default; turn it off per site from the shield or the menu.
 
-- Blocks requests to ~3,600 ad, tracker and video-ad servers (bundled list, refreshed weekly from Peter Lowe's list), including video ad networks such as Google IMA, FreeWheel and SpotX
+- Blocks requests to ad, tracker and video-ad servers (bundled lists, refreshed weekly from Peter Lowe's list and AdAway), including video ad networks such as Google IMA, FreeWheel and SpotX and pop-under networks
+- Blocks third-party ad scripts by path (ad loaders, pop-under and push-ad scripts) and removes invisible full-screen click-jacking overlays
 - Hides common ad containers and YouTube ad slots, strips ads from YouTube's player data and skips any that still play
 - Blocks pop-ups and pop-unders from other sites (with an option to open one you wanted) and ad-network redirects
 
@@ -62,7 +68,8 @@ iOS lets a share extension open its app only through a workaround. If iOS refuse
 - Direct HTTP/HTTPS downloads with up to 16 parallel connections (4 by default) and automatic single-connection fallback
 - Torrents and magnet links
 - Files browser with thumbnails, and a video gallery with duration badges
-- Built-in VLC player with AirPlay and Picture in Picture
+- Built-in VLC player with AirPlay and Picture in Picture, 10-second skip buttons, double-tap to skip, and streaming from web pages
+- Download thumbnails use the site's own picture for the video (player poster or page image) when there is one
 - Live Activities and Dynamic Island progress
 - RSS feeds, WebDAV sharing and Files app integration
 - Background downloads, app lock, iPhone and iPad layouts

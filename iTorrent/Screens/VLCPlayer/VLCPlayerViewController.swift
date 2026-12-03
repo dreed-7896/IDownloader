@@ -82,7 +82,7 @@ class VLCPlayerViewController: BaseHostingController<VLCPlayerViewController.Bod
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        title = viewModel.url.lastPathComponent
+        title = viewModel.displayTitle
         navigationItem.largeTitleDisplayMode = .never
         overrideUserInterfaceStyle = .dark
 
@@ -101,7 +101,7 @@ class VLCPlayerViewController: BaseHostingController<VLCPlayerViewController.Bod
             viewModel.$showOverlay.sink { [weak self] _ in
                 self?.navigationController?.setNavigationBarHidden(true, animated: false)
             }
-            viewModel.$url.sink { [weak self] url in self?.title = url?.lastPathComponent }
+            viewModel.$url.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.title = self?.viewModel.displayTitle }
             // Keep the chosen orientation when moving to the next or previous video.
             viewModel.$url.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.rotatePlayer() }
             viewModel.$isLandscape.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.rotatePlayer() }
@@ -307,30 +307,48 @@ private extension VLCPlayerViewController.VLCPlayerView {
             onVerticalBegan: beginVerticalGesture,
             onVerticalChanged: updateVerticalGesture,
             onVerticalEnded: endVerticalGesture,
+            onDoubleTap: doubleTapSkip,
             onClose: { viewModel.closeSignal.send() }
         )
     }
 
     var overlayHeader: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(viewModel.url.lastPathComponent)
-                    .font(.headline)
-                    .lineLimit(1)
-                if viewModel.playlist.count > 1 {
-                    Text("\(viewModel.playlistIndex + 1) of \(viewModel.playlist.count)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.7))
-                }
-            }
-            Spacer(minLength: 12)
+        HStack(spacing: 12) {
             Button { viewModel.closeSignal.send() } label: {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
+                Icon.close.view(22)
                     .frame(width: 44, height: 44)
             }
             .accessibilityLabel("Close video")
             .compatibilityGlassEffect(isClear: true, interactive: true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(viewModel.displayTitle)
+                    .font(.sInter(16, .semibold))
+                    .lineLimit(1)
+                if let subtitle = headerSubtitle {
+                    Text(subtitle)
+                        .font(.sInter(12, .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.65))
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            if let download = viewModel.downloadAction {
+                Button {
+                    download()
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    showHUD("Saving to Downloads", icon: "arrow.down.circle.fill")
+                } label: {
+                    HStack(spacing: 6) {
+                        Icon.downloads.view(18)
+                        Text("Download").font(.sInter(14, .semibold))
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 44)
+                }
+                .accessibilityLabel("Download video")
+                .compatibilityGlassEffect(isClear: true, interactive: true)
+            }
         }
         .foregroundStyle(.white)
         .padding(.leading, viewModel.playerSafeAreaInsets.left + 20)
@@ -380,9 +398,16 @@ private extension VLCPlayerViewController.VLCPlayerView {
             }
             if let gestureHUD {
                 Label(gestureHUD, systemImage: gestureHUDIcon)
-                    .font(.headline.monospacedDigit())
-                    .padding(20)
-                    .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 16))
+                    .font(.sInter(15, .semibold))
+                    .monospacedDigit()
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
+                    .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+            if isLoadingMedia, !showOverlay {
+                ProgressView()
+                    .controlSize(.large)
+                    .tint(.white)
             }
         }
         .foregroundStyle(.white)
@@ -453,30 +478,72 @@ private extension VLCPlayerViewController.VLCPlayerView {
     }
 
     var overlayButtons: some View {
-        HStack(spacing: 32) {
-            PlayerButton(size: .small, imageName: "backward.end.fill") {
-                viewModel.moveInPlaylist(by: -1)
+        HStack(spacing: viewModel.playlist.count > 1 ? 16 : 28) {
+            if viewModel.playlist.count > 1 {
+                PlayerButton(size: .small, imageName: "backward.end.fill") {
+                    viewModel.moveInPlaylist(by: -1)
+                }
+                .disabled(!viewModel.hasPrevious)
+                .opacity(viewModel.hasPrevious ? 1 : 0.35)
+                .accessibilityLabel("Previous video")
+                .compatibilityGlassID("previous", in: glassNamespace)
             }
-            .disabled(!viewModel.hasPrevious)
-            .opacity(viewModel.hasPrevious ? 1 : 0.35)
-            .accessibilityLabel("Previous video")
-            .compatibilityGlassID("previous", in: glassNamespace)
 
-            PlayerButton(size: .big, imageName: showsPlayingState ? "pause.fill" : "play.fill") {
-                guard !isRestoringPlayback else { return }
-                togglePlayback()
+            PlayerButton(size: .small, imageName: "gobackward.10") {
+                skip(by: -10)
             }
-            .accessibilityLabel(showsPlayingState ? "Pause" : "Play")
+            .disabled(mediaTimeDuration <= 0)
+            .accessibilityLabel("Back 10 seconds")
+            .compatibilityGlassID("skipBack", in: glassNamespace)
+
+            ZStack {
+                PlayerButton(size: .big, imageName: showsPlayingState ? "pause.fill" : "play.fill") {
+                    guard !isRestoringPlayback else { return }
+                    togglePlayback()
+                }
+                .opacity(isLoadingMedia ? 0 : 1)
+                if isLoadingMedia {
+                    ProgressView()
+                        .controlSize(.large)
+                        .tint(.white)
+                        .frame(width: 76, height: 76)
+                }
+            }
+            .accessibilityLabel(isLoadingMedia ? "Loading" : (showsPlayingState ? "Pause" : "Play"))
             .compatibilityGlassID("playPause", in: glassNamespace)
 
-            PlayerButton(size: .small, imageName: "forward.end.fill") {
-                viewModel.moveInPlaylist(by: 1)
+            PlayerButton(size: .small, imageName: "goforward.10") {
+                skip(by: 10)
             }
-            .disabled(!viewModel.hasNext)
-            .opacity(viewModel.hasNext ? 1 : 0.35)
-            .accessibilityLabel("Next video")
-            .compatibilityGlassID("next", in: glassNamespace)
+            .disabled(mediaTimeDuration <= 0)
+            .accessibilityLabel("Forward 10 seconds")
+            .compatibilityGlassID("skipForward", in: glassNamespace)
+
+            if viewModel.playlist.count > 1 {
+                PlayerButton(size: .small, imageName: "forward.end.fill") {
+                    viewModel.moveInPlaylist(by: 1)
+                }
+                .disabled(!viewModel.hasNext)
+                .opacity(viewModel.hasNext ? 1 : 0.35)
+                .accessibilityLabel("Next video")
+                .compatibilityGlassID("next", in: glassNamespace)
+            }
         }
+    }
+
+    /// Opening or buffering before the first frame (web streams take a moment).
+    var isLoadingMedia: Bool {
+        guard playbackError == nil else { return false }
+        return player.state == .opening || player.state == .buffering
+    }
+
+    var headerSubtitle: String? {
+        var parts: [String] = []
+        if viewModel.playlist.count > 1 { parts.append("\(viewModel.playlistIndex + 1) of \(viewModel.playlist.count)") }
+        if viewModel.isRemote, let host = viewModel.url.host {
+            parts.append(host.hasPrefix("www.") ? String(host.dropFirst(4)) : host)
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 
@@ -540,10 +607,19 @@ private extension VLCPlayerViewController.VLCPlayerView {
 
         do {
             let media = try Media(url: url)
-            if let metadata = try? await media.parse(timeout: .seconds(1)), let duration = metadata.duration {
-                updateMediaTimeDuration(duration.timeInterval)
-                updateNowPlaying(duration: duration.timeInterval)
+            if url.isFileURL {
+                if let metadata = try? await media.parse(timeout: .seconds(1)), let duration = metadata.duration {
+                    updateMediaTimeDuration(duration.timeInterval)
+                    updateNowPlaying(duration: duration.timeInterval)
+                }
+            } else {
+                // Web streams: the page's Referer and User-Agent, and a bigger network buffer.
+                if let referer = viewModel.headers["Referer"] { media.addOption(":http-referrer=\(referer)") }
+                if let agent = viewModel.headers["User-Agent"] { media.addOption(":http-user-agent=\(agent)") }
+                media.addOption(":network-caching=1500")
             }
+            let start = viewModel.consumeStartTime()
+            if start > 1 { media.addOption(":start-time=\(Int(start))") }
             try Task.checkCancellation()
             guard viewModel.url == url else { return }
             try player.play(media)
@@ -580,7 +656,9 @@ private extension VLCPlayerViewController.VLCPlayerView {
                 applySubtitlePreference()
                 updateNowPlayingPlaybackState()
             case .encounteredError:
-                playbackError = "This file could not be played. It may be incomplete or use an unsupported format."
+                playbackError = viewModel.isRemote
+                    ? "This video could not be played. The site may not allow playing it outside the page."
+                    : "This file could not be played. It may be incomplete or use an unsupported format."
                 updateNowPlayingPlaybackState()
             case .endReached:
                 currentPlaybackTime = mediaTimeDuration
@@ -671,6 +749,23 @@ private extension VLCPlayerViewController.VLCPlayerView {
 
     func endVerticalGesture() { gestureHUD = nil }
 
+    func doubleTapSkip(forward: Bool) {
+        guard mediaTimeDuration > 0, !isRestoringPlayback else { return }
+        skip(by: forward ? 10 : -10)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        showHUD(forward ? "+10s" : "−10s", icon: forward ? "goforward.10" : "gobackward.10")
+    }
+
+    /// A short message in the middle of the video.
+    func showHUD(_ text: String, icon: String) {
+        gestureHUDIcon = icon
+        gestureHUD = text
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(900))
+            if gestureHUD == text { gestureHUD = nil }
+        }
+    }
+
     func playbackTimeLabel(_ time: TimeInterval) -> String {
         let seconds = max(0, Int(time))
         return seconds >= 3600
@@ -710,6 +805,8 @@ private struct PlayerGestureSurface: UIViewRepresentable {
     let onVerticalBegan: (Bool) -> Void
     let onVerticalChanged: (Bool, CGFloat, CGFloat) -> Void
     let onVerticalEnded: () -> Void
+    /// Double tap on the left or right third: skip back or forward.
+    let onDoubleTap: (_ forward: Bool) -> Void
     let onClose: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -725,12 +822,17 @@ private struct PlayerGestureSurface: UIViewRepresentable {
         pan.maximumNumberOfTouches = 1
         pan.delegate = context.coordinator
         pan.require(toFail: hold)
+        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        doubleTap.delegate = context.coordinator
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap(_:)))
         tap.delegate = context.coordinator
         tap.require(toFail: pan)
         tap.require(toFail: hold)
+        tap.require(toFail: doubleTap)
         view.addGestureRecognizer(hold)
         view.addGestureRecognizer(pan)
+        view.addGestureRecognizer(doubleTap)
         view.addGestureRecognizer(tap)
         return view
     }
@@ -762,6 +864,18 @@ private struct PlayerGestureSurface: UIViewRepresentable {
 
         @objc func tap(_ gesture: UITapGestureRecognizer) {
             if gesture.state == .ended { surface.onTap() }
+        }
+
+        @objc func doubleTap(_ gesture: UITapGestureRecognizer) {
+            guard gesture.state == .ended, let view = gesture.view, view.bounds.width > 0 else { return }
+            let fraction = gesture.location(in: view).x / view.bounds.width
+            if fraction < 0.4 {
+                surface.onDoubleTap(false)
+            } else if fraction > 0.6 {
+                surface.onDoubleTap(true)
+            } else {
+                surface.onTap()
+            }
         }
 
         @objc func pan(_ gesture: UIPanGestureRecognizer) {
@@ -919,7 +1033,7 @@ private extension VLCPlayerViewController.VLCPlayerView {
 private extension VLCPlayerViewController.VLCPlayerView {
     func configureNowPlayingMetadata() {
         var info = nowPlayingCenter.nowPlayingInfo ?? [:]
-        info[MPMediaItemPropertyTitle] = viewModel.url.deletingPathExtension().lastPathComponent
+        info[MPMediaItemPropertyTitle] = viewModel.displayTitle
         info[MPMediaItemPropertyPlaybackDuration] = max(mediaTimeDuration, 0)
         info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.video.rawValue
 

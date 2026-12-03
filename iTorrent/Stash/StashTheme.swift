@@ -34,6 +34,12 @@ enum SColor {
     static let text = dynamic(dark: 0xF4F4F6, light: 0x14181A)
     static let text2 = dynamic(dark: 0xB4B4BE, light: 0x4A5350)
     static let text3 = dynamic(dark: 0x8E8E9A, light: 0x6E7773)
+    /// Hairline around cards and buttons: light on dark, dark on light.
+    static let border = UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.07) : UIColor.black.withAlphaComponent(0.08) }
+    /// Divider between rows inside a card.
+    static let divider = UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.06) : UIColor.black.withAlphaComponent(0.07) }
+    /// Floating chrome (dock, toasts) shadow; lighter in light mode.
+    static let shadow = UIColor { $0.userInterfaceStyle == .dark ? UIColor.black.withAlphaComponent(0.45) : UIColor.black.withAlphaComponent(0.14) }
     /// The accent: the user's tint color (Stash mint by default).
     static var mint: UIColor { PreferencesStorage.shared.tintColor }
     static let amber = rgb(0xFFB547)
@@ -56,6 +62,8 @@ extension Color {
     static let sText = Color(uiColor: SColor.text)
     static let sText2 = Color(uiColor: SColor.text2)
     static let sText3 = Color(uiColor: SColor.text3)
+    static let sBorder = Color(uiColor: SColor.border)
+    static let sDivider = Color(uiColor: SColor.divider)
     static var sMint: Color { Color(uiColor: SColor.mint) }
     static let sAmber = Color(uiColor: SColor.amber)
     static let sCoral = Color(uiColor: SColor.coral)
@@ -299,17 +307,25 @@ enum StashTheme {
         }
     }
 
-    /// A bordered square with a chevron: the boxy back button.
+    /// A round back button with a chevron, drawn for light and dark so it follows the theme.
     private static func backSquareImage() -> UIImage {
+        let asset = UIImageAsset()
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        let dark = UITraitCollection(userInterfaceStyle: .dark)
+        asset.register(backImage(for: light).withRenderingMode(.alwaysOriginal), with: light)
+        asset.register(backImage(for: dark).withRenderingMode(.alwaysOriginal), with: dark)
+        return asset.image(with: UITraitCollection.current)
+    }
+
+    private static func backImage(for traits: UITraitCollection) -> UIImage {
         let side: CGFloat = 36
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3
-        let image = UIGraphicsImageRenderer(size: CGSize(width: side + 6, height: side), format: format).image { context in
+        return UIGraphicsImageRenderer(size: CGSize(width: side + 6, height: side), format: format).image { _ in
             let rect = CGRect(x: 0, y: 0, width: side, height: side)
-            let traits = UITraitCollection(userInterfaceStyle: .dark)
             SColor.s2.resolvedColor(with: traits).setFill()
             UIBezierPath(ovalIn: rect).fill()
-            UIColor.white.withAlphaComponent(0.08).setStroke()
+            SColor.border.resolvedColor(with: traits).setStroke()
             let border = UIBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
             border.lineWidth = 1
             border.stroke()
@@ -319,9 +335,7 @@ enum StashTheme {
                 chevron.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2,
                                         width: size.width, height: size.height))
             }
-            _ = context
         }
-        return image.withRenderingMode(.alwaysOriginal)
     }
 
     /// Re-applies accent-colored appearance after the user changes the tint.

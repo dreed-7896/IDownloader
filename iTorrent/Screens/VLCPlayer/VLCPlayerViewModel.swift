@@ -18,6 +18,14 @@ extension VLCPlayerViewModel {
         let url: URL
         let torrentPair: (handle: TorrentHandle, fileIndex: Int)?
         var playlist: [URL] = []
+        /// For a web stream: the page's Referer and User-Agent.
+        var headers: [String: String] = [:]
+        /// Where to start (seconds), e.g. where the page's video was paused.
+        var startTime: Double = 0
+        /// Shown instead of the file name (a web video's page title).
+        var title: String?
+        /// Saves a web stream to Downloads; shows a Download button when set.
+        var downloadAction: (() -> Void)?
     }
 }
 
@@ -37,17 +45,41 @@ class VLCPlayerViewModel: BaseViewModelWith<VLCPlayerViewModel.Config>, Observab
     let closeSignal = PassthroughSubject<Void, Never>()
     let volumeSignal = PassthroughSubject<Float, Never>()
     private var playbackTeardownHandler: (() -> Void)?
+    private(set) var headers: [String: String] = [:]
+    private var startTime: Double = 0
+    private var customTitle: String?
+    private(set) var downloadAction: (() -> Void)?
+
+    /// A web stream rather than a saved file.
+    var isRemote: Bool { url.map { !$0.isFileURL } ?? false }
+
+    var displayTitle: String {
+        if let customTitle, !customTitle.isEmpty, url == playlist.first { return customTitle }
+        guard let url else { return "" }
+        if !url.isFileURL, url.lastPathComponent.isEmpty || url.lastPathComponent == "/" { return url.host ?? "Video" }
+        return url.deletingPathExtension().lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
+    }
+
+    /// The start position for the current item; used once.
+    func consumeStartTime() -> Double {
+        defer { startTime = 0 }
+        return startTime
+    }
 
     override func prepare(with model: Config) {
         self.url = model.url
         self.torrentPair = model.torrentPair
+        headers = model.headers
+        startTime = model.startTime
+        customTitle = model.title
+        downloadAction = model.downloadAction
         playlist = model.playlist.isEmpty ? makeDefaultPlaylist(for: model) : model.playlist
         playlistIndex = playlist.firstIndex { $0.standardizedFileURL == model.url.standardizedFileURL } ?? 0
         binding()
     }
 
     private func makeDefaultPlaylist(for model: Config) -> [URL] {
-        guard Self.isVideoFile(model.url) else { return [model.url] }
+        guard model.url.isFileURL, Self.isVideoFile(model.url) else { return [model.url] }
         var candidates: [URL] = []
         if let pair = model.torrentPair, let root = pair.handle.snapshot.downloadPath {
             candidates = pair.handle.snapshot.files.filter { $0.downloaded >= $0.size }

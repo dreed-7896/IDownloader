@@ -6,7 +6,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// Browses download storage without exposing transfer manifests or temporary parts.
-final class FileBrowserViewController: UITableViewController, UISearchResultsUpdating,
+final class FileBrowserViewController: UITableViewController,
     QLPreviewControllerDataSource, UIDocumentPickerDelegate, ToolbarHidingProtocol {
     private struct Entry {
         let url: URL
@@ -19,7 +19,6 @@ final class FileBrowserViewController: UITableViewController, UISearchResultsUpd
     private enum Sort: String, CaseIterable { case name = "Name", date = "Date", size = "Size" }
     private let rootDirectory: URL
     private let directory: URL
-    private let search = UISearchController(searchResultsController: nil)
     private var entries: [Entry] = []
     private var locations: [Entry] = []
     private var locationNames: [URL: String] = [:]
@@ -72,10 +71,6 @@ final class FileBrowserViewController: UITableViewController, UISearchResultsUpd
         tableView.register(FileRowCell.self, forCellReuseIdentifier: FileRowCell.reuseIdentifier)
         tableView.register(StashSectionHeader.self, forHeaderFooterViewReuseIdentifier: StashSectionHeader.reuseIdentifier)
         tableView.sectionHeaderTopPadding = 0
-        search.searchResultsUpdater = self
-        search.obscuresBackgroundDuringPresentation = false
-        search.searchBar.placeholder = "Search files"
-        navigationItem.searchController = search
         definesPresentationContext = true
         let videos = UIBarButtonItem(title: "Videos", image: Icon.film.image(22),
                                     primaryAction: UIAction(title: "Videos", image: Icon.film.image(22)) { [weak self] _ in
@@ -117,8 +112,6 @@ final class FileBrowserViewController: UITableViewController, UISearchResultsUpd
         reloadFiles()
         refreshControl?.endRefreshing()
     }
-
-    func updateSearchResults(for searchController: UISearchController) { reloadFiles() }
 
     private func readEntries(at url: URL) throws -> [Entry] {
         let urls = try FileManager.default.contentsOfDirectory(at: url,
@@ -162,8 +155,7 @@ final class FileBrowserViewController: UITableViewController, UISearchResultsUpd
                     return [entry]
                 }
             }
-            let query = search.searchBar.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            entries = files.filter { query.isEmpty || $0.name.localizedStandardContains(query) }.sorted {
+            entries = files.sorted {
                 if $0.isDirectory != $1.isDirectory { return $0.isDirectory }
                 switch sort {
                 case .date where $0.date != $1.date: return $0.date > $1.date
@@ -176,18 +168,16 @@ final class FileBrowserViewController: UITableViewController, UISearchResultsUpd
             if directory == TorrentService.downloadPath {
                 for scope in PreferencesStorage.shared.storageScopes.values.sorted(by: { $0.name < $1.name }) where scope.allowed {
                     let url = scope.url
-                    guard url != directory, query.isEmpty || scope.name.localizedStandardContains(query) else { continue }
+                    guard url != directory else { continue }
                     locations.append(Entry(url: url, isDirectory: true, size: 0, date: .distantPast))
                     locationNames[url] = scope.name
                 }
             }
             tableView.reloadData()
             if entries.isEmpty && locations.isEmpty {
-                tableView.backgroundView = query.isEmpty
-                    ? StashEmptyView(icon: .folderOpen, title: "No files yet",
-                                     message: "Finished downloads appear here. You can also bring in files from the Files app.",
-                                     actionTitle: "Import files", action: { [weak self] in self?.importFiles() })
-                    : StashEmptyView(icon: .search, title: "No matches", message: "No files match “\(query)”.")
+                tableView.backgroundView = StashEmptyView(icon: .folderOpen, title: "No files yet",
+                                                          message: "Finished downloads appear here. You can also bring in files from the Files app.",
+                                                          actionTitle: "Import files", action: { [weak self] in self?.importFiles() })
             } else {
                 tableView.backgroundView = nil
             }

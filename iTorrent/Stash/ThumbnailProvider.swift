@@ -53,7 +53,11 @@ final class ThumbnailProvider: @unchecked Sendable {
 
         let pixels = CGSize(width: size.width * scale, height: size.height * scale)
         var image: UIImage?
-        if Self.isVideo(url) {
+        if Self.isVideo(url), let poster = PosterStore.shared.posterFile(forDownloadedFile: url) {
+            // The site's own picture for the video.
+            image = await quickLook(poster, size: size, scale: scale)
+        }
+        if image == nil, Self.isVideo(url) {
             image = await artwork(url)
             if image == nil, let quickLook = await quickLook(url, size: size, scale: scale), !Self.isMostlyDark(quickLook) {
                 image = quickLook
@@ -62,7 +66,7 @@ final class ThumbnailProvider: @unchecked Sendable {
             // MKV, AVI, WebM and other formats AVFoundation cannot open: decode with VLC.
             if image == nil { image = await vlcFrame(url, pixels: pixels) }
             if image == nil { image = await quickLook(url, size: size, scale: scale) }
-        } else {
+        } else if image == nil {
             image = await quickLook(url, size: size, scale: scale)
         }
         if let image {

@@ -17,7 +17,13 @@ final class BrowserSession: ObservableObject {
     var selectedIndex: Int? { tabs.firstIndex { $0.id == selectedID } }
 
     init() {
-        let saved = BrowserStore.shared.savedTabs
+        let store = BrowserStore.shared
+        // Auto-clear: the app was closed for longer than the chosen time.
+        if store.autoClearIsDue() {
+            store.clearHistory()
+            if store.autoClearClosesTabs { store.savedTabs = [] }
+        }
+        let saved = store.savedTabs
         tabs = saved.map { BrowserTab(url: $0.url, title: $0.title) }
         if tabs.isEmpty { tabs = [BrowserTab()] }
         let index = min(max(0, BrowserStore.shared.savedSelection), tabs.count - 1)

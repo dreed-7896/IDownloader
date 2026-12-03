@@ -143,7 +143,7 @@ private struct DownloadTile: View {
         }
         .frame(width: Self.side, height: Self.side)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
+        .overlay(shape.strokeBorder(Color.sBorder, lineWidth: 1))
         .accessibilityLabel(viewModel.isFile ? "File download" : "Torrent")
         .task(id: viewModel.thumbnailURL) {
             guard let url = viewModel.thumbnailURL else {

@@ -24,6 +24,8 @@ struct DetectedMedia: Identifiable, Hashable {
     var height: Int?
     var size: Int64?
     var quality: String?
+    /// The video element's poster image, used as the download's thumbnail.
+    var poster: URL?
     var detectedAt = Date()
 
     var canDownload: Bool { kind != .dash }
@@ -65,7 +67,11 @@ final class MediaMessageRouter: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let webView = message.webView, let tab = tabs.object(forKey: webView),
               let body = message.body as? [String: Any] else { return }
-        tab.receive(body)
+        if message.name == PlayerHandoff.handlerName {
+            tab.playHandler?(tab, body, message.frameInfo)
+        } else {
+            tab.receive(body)
+        }
     }
 }
 
@@ -91,6 +97,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
     private(set) var userAgent: String?
     /// The URL to load when the web view is first created (restored tabs load lazily).
     var pendingURL: URL?
+    /// Called when the page starts a video that should open in Drift's player.
+    var playHandler: ((BrowserTab, [String: Any], WKFrameInfo) -> Void)?
 
     private var providedConfiguration: WKWebViewConfiguration?
     private var hiddenVariants = Set<URL>()
@@ -120,6 +128,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         webView.backgroundColor = SColor.bg
         webView.isOpaque = false
         webView.scrollView.backgroundColor = SColor.bg
+        // Dark pages ask sites for their own dark theme first.
+        webView.overrideUserInterfaceStyle = BrowserStore.shared.darkPages ? .dark : .unspecified
         if #available(iOS 16.0, *) { webView.isFindInteractionEnabled = true }
         if #available(iOS 16.4, *) { webView.isInspectable = true }
         MediaMessageRouter.shared.register(self, for: webView)
@@ -142,6 +152,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         let controller = WKUserContentController()
         PageScripts.install(on: controller)
         controller.add(MediaMessageRouter.shared, name: MediaSniffer.handlerName)
+        controller.add(MediaMessageRouter.shared, name: PlayerHandoff.handlerName)
         configuration.userContentController = controller
         if BrowserStore.shared.adBlockEnabled, let list = AdBlockCache.list { controller.add(list) }
         return configuration
@@ -198,6 +209,26 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         }
     }
 
+    /// The page's preview image (og:image / twitter:image), for a download's thumbnail.
+    func pageImage() async -> URL? {
+        guard isWebViewLoaded else { return nil }
+        let script = """
+        (function () {
+          var keys = ["og:image:secure_url", "og:image", "twitter:image", "twitter:image:src", "thumbnailUrl"];
+          for (var i = 0; i < keys.length; i++) {
+            var el = document.querySelector('meta[property="' + keys[i] + '"], meta[name="' + keys[i] + '"], meta[itemprop="' + keys[i] + '"]');
+            if (el && el.content) { try { return new URL(el.content, location.href).href; } catch (e) {} }
+          }
+          var link = document.querySelector('link[rel="image_src"]');
+          return link ? link.href : null;
+        })();
+        """
+        let value: Any? = await withCheckedContinuation { continuation in
+            webView.evaluateJavaScript(script) { result, _ in continuation.resume(returning: result) }
+        }
+        return (value as? String).flatMap(URL.init(string:)).flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
+    }
+
     func takeSnapshot(completion: (() -> Void)? = nil) {
         guard isWebViewLoaded, webView.window != nil, webView.bounds.width > 0 else { completion?(); return }
         let configuration = WKSnapshotConfiguration()
@@ -228,9 +259,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         let width = (body["width"] as? NSNumber)?.intValue
         let height = (body["height"] as? NSNumber)?.intValue
         let duration = (body["duration"] as? NSNumber)?.doubleValue
+        let poster = (body["poster"] as? String).flatMap(URL.init(string:)).flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
         if let index = media.firstIndex(where: { $0.url == url }) {
             if let width, width > 0 { media[index].width = width; media[index].height = height }
             if let duration, media[index].duration == nil { media[index].duration = duration }
+            if let poster, media[index].poster == nil { media[index].poster = poster }
             return
         }
         var item = DetectedMedia(url: url, kind: kind)
@@ -239,6 +272,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable {
         item.width = width
         item.height = height
         item.duration = duration
+        item.poster = poster
         media.append(item)
         hasNewMedia = true
         switch kind {

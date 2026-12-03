@@ -160,7 +160,7 @@ struct BrowserMenuView: View {
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.sS2))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.sBorder, lineWidth: 1))
     }
 
     private var adBlockDetail: String {
@@ -172,14 +172,14 @@ struct BrowserMenuView: View {
     // MARK: Building blocks
 
     private var divider: some View {
-        Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1).padding(.leading, 56)
+        Rectangle().fill(Color.sDivider).frame(height: 1).padding(.leading, 56)
     }
 
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
             .frame(maxWidth: .infinity)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.sS2))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.sBorder, lineWidth: 1))
     }
 
     private func tile(_ icon: Icon, _ title: String, on: Bool = false, accent: Bool = false, enabled: Bool = true,
@@ -192,7 +192,7 @@ struct BrowserMenuView: View {
                     .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(on ? Color.sMint : Color.sS3))
                     .overlay(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(Color.white.opacity(on ? 0 : 0.06), lineWidth: 1)
+                            .strokeBorder((on ? Color.clear : Color.sDivider), lineWidth: 1)
                     )
                 Text(title)
                     .font(.sInter(12, .medium))

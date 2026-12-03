@@ -37,7 +37,7 @@ enum StashBarItem {
             } else {
                 updated?.baseForegroundColor = SColor.text
                 updated?.background.backgroundColor = SColor.s2
-                updated?.background.strokeColor = UIColor.white.withAlphaComponent(0.07)
+                updated?.background.strokeColor = SColor.border
             }
             button.alpha = button.isHighlighted ? 0.65 : (button.isEnabled ? 1 : 0.4)
             button.configuration = updated

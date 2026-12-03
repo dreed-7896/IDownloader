@@ -100,7 +100,7 @@ struct SiteIcon: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.sBorder, lineWidth: 1))
         .task(id: url) {
             if image == nil { image = SiteIconCache.shared.cached(for: url) }
             if image == nil { image = await SiteIconCache.shared.image(for: url, iconURL: iconURL) }
@@ -170,6 +170,8 @@ struct PageThumbnail: View {
     var iconURL: URL?
     var aspectRatio: CGFloat = 0.78
     var cornerRadius: CGFloat = 14
+    /// Size of the site icon shown until a snapshot exists, as a fraction of the width.
+    var iconScale: CGFloat = 0.42
 
     @State private var image: UIImage?
 
@@ -181,13 +183,13 @@ struct PageThumbnail: View {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
                     GeometryReader { proxy in
-                        SiteIcon(title: title, url: url, iconURL: iconURL, size: min(56, proxy.size.width * 0.42))
+                        SiteIcon(title: title, url: url, iconURL: iconURL, size: max(8, min(64, proxy.size.width * iconScale)))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(Color.sBorder, lineWidth: 1))
             .onAppear { image = PageSnapshotStore.shared.image(for: url) }
             .onReceive(NotificationCenter.default.publisher(for: PageSnapshotStore.updated)) { note in
                 if note.object as? String == PageSnapshotStore.shared.key(url) { image = PageSnapshotStore.shared.image(for: url) }

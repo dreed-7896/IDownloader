@@ -14,6 +14,15 @@ struct BrowserBookmark: Codable, Hashable, Identifiable {
     var url: URL
     /// The site's own icon (apple-touch-icon or the largest favicon), when the page provided one.
     var iconURL: URL?
+    /// The folder holding this bookmark; nil is the top level.
+    var folderID: UUID?
+}
+
+struct BookmarkFolder: Codable, Hashable, Identifiable {
+    var id = UUID()
+    var name: String
+    /// The folder this one is inside; nil is the top level.
+    var parentID: UUID?
 }
 
 struct BrowserHistoryEntry: Codable, Hashable, Identifiable {
@@ -60,6 +69,13 @@ final class BrowserStore: ObservableObject {
     /// Sites on the start page.
     @Published var favorites: [BrowserBookmark] { didSet { save(favorites, "browser.favorites") } }
     @Published var bookmarks: [BrowserBookmark] { didSet { save(bookmarks, "browser.bookmarks.v2") } }
+    @Published var bookmarkFolders: [BookmarkFolder] { didSet { save(bookmarkFolders, "browser.bookmarkFolders") } }
+    /// Minutes after leaving the app before history is cleared (and tabs closed); -1 is off.
+    @Published var autoClearMinutes: Int { didSet { defaults.set(autoClearMinutes, forKey: "browser.autoClearMinutes") } }
+    /// Auto-clear also closes the open tabs.
+    @Published var autoClearClosesTabs: Bool { didSet { defaults.set(autoClearClosesTabs, forKey: "browser.autoClearClosesTabs") } }
+    /// Videos played on web pages open in Drift's own player.
+    @Published var opensVideosInPlayer: Bool { didSet { defaults.set(opensVideosInPlayer, forKey: "browser.opensVideosInPlayer") } }
     /// Sites where the ad blocker is off.
     @Published var adBlockAllowlist: [String] { didSet { save(adBlockAllowlist, "browser.adBlockAllowlist") } }
     @Published var darkPages: Bool { didSet { UserDefaults.standard.set(darkPages, forKey: "browser.darkPages") } }
@@ -72,6 +88,10 @@ final class BrowserStore: ObservableObject {
     private init() {
         favorites = Self.load("browser.favorites") ?? Self.defaultFavorites
         bookmarks = Self.load("browser.bookmarks.v2") ?? []
+        bookmarkFolders = Self.load("browser.bookmarkFolders") ?? []
+        autoClearMinutes = UserDefaults.standard.object(forKey: "browser.autoClearMinutes") as? Int ?? -1
+        autoClearClosesTabs = UserDefaults.standard.object(forKey: "browser.autoClearClosesTabs") as? Bool ?? true
+        opensVideosInPlayer = UserDefaults.standard.object(forKey: "browser.opensVideosInPlayer") as? Bool ?? true
         adBlockAllowlist = Self.load("browser.adBlockAllowlist") ?? []
         darkPages = UserDefaults.standard.bool(forKey: "browser.darkPages")
         history = Self.load("browser.history") ?? []
@@ -125,11 +145,100 @@ final class BrowserStore: ObservableObject {
         return bookmarks.contains { $0.url == url }
     }
 
-    func toggleBookmark(title: String?, url: URL, iconURL: URL?) {
+    func toggleBookmark(title: String?, url: URL, iconURL: URL?, folderID: UUID? = nil) {
         if let index = bookmarks.firstIndex(where: { $0.url == url }) {
             bookmarks.remove(at: index)
         } else {
-            bookmarks.insert(BrowserBookmark(title: Self.name(title, url), url: url, iconURL: iconURL), at: 0)
+            bookmarks.insert(BrowserBookmark(title: Self.name(title, url), url: url, iconURL: iconURL, folderID: folderID), at: 0)
+        }
+    }
+
+    // MARK: - Bookmark folders
+
+    func bookmarks(in folderID: UUID?) -> [BrowserBookmark] { bookmarks.filter { $0.folderID == folderID } }
+    func folders(in parentID: UUID?) -> [BookmarkFolder] {
+        bookmarkFolders.filter { $0.parentID == parentID }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+    func folder(_ id: UUID?) -> BookmarkFolder? { id.flatMap { id in bookmarkFolders.first { $0.id == id } } }
+
+    /// Bookmarks inside a folder and all its subfolders.
+    func itemCount(in folderID: UUID) -> Int {
+        bookmarks(in: folderID).count + folders(in: folderID).reduce(0) { $0 + 1 + itemCount(in: $1.id) }
+    }
+
+    @discardableResult
+    func addFolder(named name: String, in parentID: UUID?) -> BookmarkFolder {
+        let folder = BookmarkFolder(name: name, parentID: parentID)
+        bookmarkFolders.append(folder)
+        return folder
+    }
+
+    func renameFolder(_ id: UUID, to name: String) {
+        guard let index = bookmarkFolders.firstIndex(where: { $0.id == id }), !name.isEmpty else { return }
+        bookmarkFolders[index].name = name
+    }
+
+    /// Removes a folder; what it held moves up to its parent.
+    func deleteFolder(_ id: UUID) {
+        guard let folder = folder(id) else { return }
+        for index in bookmarks.indices where bookmarks[index].folderID == id { bookmarks[index].folderID = folder.parentID }
+        for index in bookmarkFolders.indices where bookmarkFolders[index].parentID == id { bookmarkFolders[index].parentID = folder.parentID }
+        bookmarkFolders.removeAll { $0.id == id }
+    }
+
+    func moveBookmark(_ id: UUID, to folderID: UUID?) {
+        guard let index = bookmarks.firstIndex(where: { $0.id == id }) else { return }
+        bookmarks[index].folderID = folderID
+    }
+
+    func moveFolder(_ id: UUID, to parentID: UUID?) {
+        // A folder can't go inside itself or one of its own subfolders.
+        var cursor = parentID
+        while let current = cursor {
+            if current == id { return }
+            cursor = folder(current)?.parentID
+        }
+        guard let index = bookmarkFolders.firstIndex(where: { $0.id == id }) else { return }
+        bookmarkFolders[index].parentID = parentID
+    }
+
+    func renameBookmark(_ id: UUID, to title: String) {
+        guard let index = bookmarks.firstIndex(where: { $0.id == id }), !title.isEmpty else { return }
+        bookmarks[index].title = title
+    }
+
+    /// "Folder / Subfolder" for a folder, for menus.
+    func path(of folderID: UUID) -> String {
+        var names: [String] = []
+        var cursor: UUID? = folderID
+        while let id = cursor, let folder = folder(id) {
+            names.insert(folder.name, at: 0)
+            cursor = folder.parentID
+        }
+        return names.joined(separator: " / ")
+    }
+
+    // MARK: - Auto-clear
+
+    private static let leftAtKey = "browser.leftAppAt"
+
+    /// Remembers when the app went to the background.
+    func noteLeftApp() { defaults.set(Date(), forKey: Self.leftAtKey) }
+
+    /// True when auto-clear is on and the app has been away long enough. Consumes the timestamp.
+    func autoClearIsDue() -> Bool {
+        defer { defaults.removeObject(forKey: Self.leftAtKey) }
+        guard autoClearMinutes >= 0, let left = defaults.object(forKey: Self.leftAtKey) as? Date else { return false }
+        return Date().timeIntervalSince(left) >= Double(autoClearMinutes) * 60
+    }
+
+    static func autoClearTitle(_ minutes: Int) -> String {
+        switch minutes {
+        case ..<0: return "Off"
+        case 0: return "Immediately"
+        case 1: return "After 1 minute"
+        case 60: return "After 1 hour"
+        default: return minutes % 60 == 0 ? "After \(minutes / 60) hours" : "After \(minutes) minutes"
         }
     }
 

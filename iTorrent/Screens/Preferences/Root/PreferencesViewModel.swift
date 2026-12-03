@@ -8,6 +8,7 @@
 import Combine
 import MvvmFoundation
 import SwiftUI
+import UIKit
 
 class PreferencesViewModel: BasePreferencesViewModel, @unchecked Sendable {
     required init() {
@@ -31,6 +32,11 @@ private extension PreferencesViewModel {
                 .sink { [unowned self] _ in
                     reload()
                 }
+            // Menus show a checkmark on the current choice; rebuild them when it changes.
+            BrowserStore.shared.$searchEngine.dropFirst().map { _ in () }
+                .merge(with: BrowserStore.shared.$autoClearMinutes.dropFirst().removeDuplicates().map { _ in () })
+                .receive(on: DispatchQueue.main)
+                .sink { [unowned self] _ in reload() }
         }
     }
 
@@ -53,8 +59,73 @@ private extension PreferencesViewModel {
             ]))
 #endif
             colorPickerVM
+        })
+
+        let browser = BrowserStore.shared
+        sections.append(.init(id: "browser", header: "Browser", footer: browser.autoClearMinutes >= 0
+            ? "History is cleared when you come back to Drift after the chosen time away. Bookmarks and downloads stay."
+            : "Videos you start on a page play in Drift's player, where you can also save them.") {
+            PRButtonViewModel(with: .init(title: "Search engine", value: browser.$searchEngine.map(\.title).eraseToAnyPublisher(), accessories: [
+                .popUpMenu(.init(title: "Search engine", children: SearchEngine.allCases.map { engine in
+                    UIAction(title: engine.title, state: browser.searchEngine == engine ? .on : .off) { _ in browser.searchEngine = engine }
+                }), options: .init(tintColor: .tintColor)),
+            ]))
+            PRSwitchViewModel(with: .init(title: "Block ads", value: Binding(get: { browser.adBlockEnabled }, set: { browser.adBlockEnabled = $0 })))
+            PRSwitchViewModel(with: .init(title: "Play videos in Drift player", value: Binding(get: { browser.opensVideosInPlayer }, set: { browser.opensVideosInPlayer = $0 })))
+            PRSwitchViewModel(with: .init(title: "Dark pages", value: Binding(get: { browser.darkPages }, set: { browser.darkPages = $0 })))
+            PRButtonViewModel(with: .init(title: "Clear history", value: browser.$autoClearMinutes.map { BrowserStore.autoClearTitle($0) }.eraseToAnyPublisher(), accessories: [
+                .popUpMenu(.init(title: "Clear history after leaving Drift", children: [-1, 0, 1, 5, 15, 30, 60, 240, 1440].map { minutes in
+                    UIAction(title: BrowserStore.autoClearTitle(minutes), state: browser.autoClearMinutes == minutes ? .on : .off) { _ in
+                        browser.autoClearMinutes = minutes
+                    }
+                } + [UIAction(title: "Custom…") { [unowned self] _ in
+                    textInput(title: "Clear history after", message: "Minutes away from Drift.", placeholder: "10",
+                              defaultValue: browser.autoClearMinutes > 0 ? "\(browser.autoClearMinutes)" : nil, type: .numberPad) { result in
+                        guard let result, let minutes = Int(result), minutes >= 0 else { return }
+                        browser.autoClearMinutes = minutes
+                    }
+                }]), options: .init(tintColor: .tintColor)),
+            ]))
+            if browser.autoClearMinutes >= 0 {
+                PRSwitchViewModel(with: .init(title: "Close open tabs too", value: Binding(get: { browser.autoClearClosesTabs }, set: { browser.autoClearClosesTabs = $0 })))
+            }
+        })
+
+        sections.append(.init(id: "downloads", header: "Downloads", footer: "Limits are shared by files and torrents. Zero means unlimited. Download parts applies to new file downloads; servers without range support use one connection.") {
+            PRButtonViewModel(with: .init(title: "Active transfers", value: preferences.$maxActiveTorrents.map { $0 == 0 ? %"preferences.speedLimits.unlimited" : "\($0)" }.eraseToAnyPublisher()) { [unowned self] in
+                textInput(title: "Active transfers", placeholder: %"preferences.speedLimits.unlimited", defaultValue: "\(preferences.maxActiveTorrents)", type: .numberPad) { [unowned self] res in
+                    dismissSelection.send()
+                    guard let res else { return }
+                    preferences.maxActiveTorrents = max(0, Int(res) ?? 0)
+                }
+            })
+            PRButtonViewModel(with: .init(title: "Downloading at once", value: preferences.$maxDownloadingTorrents.map { $0 == 0 ? %"preferences.speedLimits.unlimited" : "\($0)" }.eraseToAnyPublisher()) { [unowned self] in
+                textInput(title: "Downloading at once", placeholder: %"preferences.speedLimits.unlimited", defaultValue: "\(preferences.maxDownloadingTorrents)", type: .numberPad) { [unowned self] res in
+                    dismissSelection.send()
+                    guard let res else { return }
+                    preferences.maxDownloadingTorrents = max(0, Int(res) ?? 0)
+                }
+            })
+            PRButtonViewModel(with: .init(title: "Download parts", value: preferences.$fileDownloadParts.map { "\($0)" }.eraseToAnyPublisher()) { [unowned self] in
+                textInput(title: "Download parts", message: "Choose between 1 and 16 parts.", placeholder: "4", defaultValue: "\(preferences.fileDownloadParts)", type: .numberPad) { [unowned self] result in
+                    dismissSelection.send()
+                    guard let result, let parts = Int(result), (1...16).contains(parts) else { return }
+                    preferences.fileDownloadParts = parts
+                }
+            })
+            PRButtonViewModel(with: .init(title: %"preferences.speedLimits.download", value: preferences.$maxDownloadSpeed.map { $0 == 0 ? %"preferences.speedLimits.unlimited" : UInt64($0).bitrateToHumanReadable }.eraseToAnyPublisher()) { [unowned self] in
+                textInput(title: %"preferences.speedLimits.download", message: %"preferences.speedLimits.hint", placeholder: %"preferences.speedLimits.unlimited", defaultValue: "\(preferences.maxDownloadSpeed / 1024)", type: .numberPad) { [unowned self] res in
+                    dismissSelection.send()
+                    guard let res else { return }
+                    preferences.maxDownloadSpeed = (UInt(res) ?? 0).multipliedReportingOverflow(by: 1024).partialValue
+                }
+            })
+            PRSwitchViewModel(with: .init(title: %"preferences.notifications.download", value: preferences.$isDownloadNotificationsEnabled.binding))
             PRButtonViewModel(with: .init(title: %"preferences.appearance.order", accessories: [.disclosureIndicator()]) { [unowned self] in
                 navigate(to: PreferencesSectionGroupingViewModel.self, by: .show)
+            })
+            PRButtonViewModel(with: .init(title: "Torrents", accessories: [.disclosureIndicator()]) { [unowned self] in
+                navigate(to: TorrentPreferencesViewModel.self, by: .show)
             })
         })
 
@@ -63,19 +134,14 @@ private extension PreferencesViewModel {
             PRButtonViewModel(with: .init(title: %"preferences", accessories: [.disclosureIndicator()]) { [unowned self] in
                 navigate(to: StoragePreferencesViewModel.self, by: .show)
             })
-//            PRButtonViewModel(with: .init(title: "preferences2", accessories: [.disclosureIndicator()]) { [unowned self] in
-//                navigate(to: StoragePreferencesViewModel.self, by: .show)
-////                navigate(to: SUIStoragePreferencesViewModel.self, by: .show)
-//            })
         })
 
-        sections.append(.init(id: "security", header: "Security") {
+        sections.append(.init(id: "security", header: "Privacy & security") {
             PRButtonViewModel(with: .init(title: "App lock", accessories: [.disclosureIndicator()]) { [unowned self] in
                 navigationService?()?.navigationController?.pushViewController(AppLockSettingsViewController(), animated: true)
                 dismissSelection.send()
             })
         })
-
 
 #if IS_SUPPORT_LOCATION_BG
         sections.append(.init(id: "background", header: %"preferences.background") {
@@ -95,58 +161,6 @@ private extension PreferencesViewModel {
         })
 #endif
 
-        sections.append(.init(id: "seeding", header: %"preferences.seeding") {
-            PRSwitchViewModel(with: .init(title: %"preferences.seeding.stopOnFinish", value: preferences.$stopSeedingOnFinish.binding, isDangerous: true))
-        })
-
-        sections.append(.init(id: "downloadQueue", header: "Download queue", footer: "Active and downloading limits are shared by files and torrents. Zero means unlimited. Download parts applies to new file downloads; servers without range support use one connection.") {
-            PRButtonViewModel(with: .init(title: "Active transfers", value: preferences.$maxActiveTorrents.map { $0 == 0 ? %"preferences.speedLimits.unlimited" : "\($0)" }.eraseToAnyPublisher()) { [unowned self] in
-                textInput(title: "Active transfers", placeholder: %"preferences.speedLimits.unlimited", defaultValue: "\(preferences.maxActiveTorrents)", type: .numberPad) { [unowned self] res in
-                    dismissSelection.send()
-                    guard let res else { return }
-                    preferences.maxActiveTorrents = max(0, Int(res) ?? 0)
-                }
-            })
-            PRButtonViewModel(with: .init(title: "Downloading", value: preferences.$maxDownloadingTorrents.map { $0 == 0 ? %"preferences.speedLimits.unlimited" : "\($0)" }.eraseToAnyPublisher()) { [unowned self] in
-                textInput(title: "Downloading", placeholder: %"preferences.speedLimits.unlimited", defaultValue: "\(preferences.maxDownloadingTorrents)", type: .numberPad) { [unowned self] res in
-                    dismissSelection.send()
-                    guard let res else { return }
-                    preferences.maxDownloadingTorrents = max(0, Int(res) ?? 0)
-                }
-            })
-            PRButtonViewModel(with: .init(title: "Seeding torrents", value: preferences.$maxUploadingTorrents.map { $0 == 0 ? %"preferences.speedLimits.unlimited" : "\($0)" }.eraseToAnyPublisher()) { [unowned self] in
-                textInput(title: "Seeding torrents", placeholder: %"preferences.speedLimits.unlimited", defaultValue: "\(preferences.maxUploadingTorrents)", type: .numberPad) { [unowned self] res in
-                    dismissSelection.send()
-                    guard let res else { return }
-                    preferences.maxUploadingTorrents = max(0, Int(res) ?? 0)
-                }
-            })
-            PRButtonViewModel(with: .init(title: "Download parts", value: preferences.$fileDownloadParts.map { "\($0)" }.eraseToAnyPublisher()) { [unowned self] in
-                textInput(title: "Download parts", message: "Choose between 1 and 16 parts.", placeholder: "4", defaultValue: "\(preferences.fileDownloadParts)", type: .numberPad) { [unowned self] result in
-                    dismissSelection.send()
-                    guard let result, let parts = Int(result), (1...16).contains(parts) else { return }
-                    preferences.fileDownloadParts = parts
-                }
-            })
-        })
-
-        sections.append(.init(id: "speed limits", header: %"preferences.speedLimits") {
-            PRButtonViewModel(with: .init(title: %"preferences.speedLimits.download", value: preferences.$maxDownloadSpeed.map { $0 == 0 ? %"preferences.speedLimits.unlimited" : UInt64($0).bitrateToHumanReadable }.eraseToAnyPublisher()) { [unowned self] in
-                textInput(title: %"preferences.speedLimits.download", message: %"preferences.speedLimits.hint", placeholder: %"preferences.speedLimits.unlimited", defaultValue: "\(preferences.maxDownloadSpeed / 1024)", type: .numberPad) { [unowned self] res in
-                    dismissSelection.send()
-                    guard let res else { return }
-                    preferences.maxDownloadSpeed = (UInt(res) ?? 0).multipliedReportingOverflow(by: 1024).partialValue
-                }
-            })
-            PRButtonViewModel(with: .init(title: %"preferences.speedLimits.upload", value: preferences.$maxUploadSpeed.map { $0 == 0 ? %"preferences.speedLimits.unlimited" : UInt64($0).bitrateToHumanReadable }.eraseToAnyPublisher()) { [unowned self] in
-                textInput(title: %"preferences.speedLimits.upload", message: %"preferences.speedLimits.hint", placeholder: %"preferences.speedLimits.unlimited", defaultValue: "\(preferences.maxUploadSpeed / 1024)", type: .numberPad) { [unowned self] res in
-                    dismissSelection.send()
-                    guard let res else { return }
-                    preferences.maxUploadSpeed = (UInt(res) ?? 0).multipliedReportingOverflow(by: 1024).partialValue
-                }
-            })
-        })
-
         sections.append(.init(id: "filesharing", header: .init(%"preferences.sharing"), footer: webServerService.connectionHint) {
             PRSwitchViewModel(with: .init(id: "filesharingswitch", title: %"common.enable", value: preferences.$isFileSharingEnabled.binding))
             PRButtonViewModel(with: .init(id: "filesharingbutton", title: %"preferences", accessories: [.disclosureIndicator()]) { [unowned self] in
@@ -154,29 +168,10 @@ private extension PreferencesViewModel {
             })
         })
 
-        sections.append(.init(id: "network", header: %"preferences.network") {
-            PRButtonViewModel(with: .init(title: %"preferences.network.proxy", accessories: [.disclosureIndicator()]) { [unowned self] in
-                navigate(to: ProxyPreferencesViewModel.self, by: .show)
-            })
-            PRButtonViewModel(with: .init(title: %"preferences.network.trackers", accessories: [.disclosureIndicator()]) { [unowned self] in
-                navigate(to: TrackersListPreferencesViewModel.self, by: .show)
-            })
-            PRButtonViewModel(with: .init(title: %"preferences.network.connection", accessories: [.disclosureIndicator()]) { [unowned self] in
-                navigate(to: ConnectionPreferencesViewModel.self, by: .show)
-            })
-        })
-
-        sections.append(.init(id: "notifications", header: %"preferences.notifications") {
-            PRSwitchViewModel(with: .init(title: %"preferences.notifications.download", value: preferences.$isDownloadNotificationsEnabled.binding))
-
-            // Finish seeding automatically is not possible for now
-//            PRSwitchViewModel(with: .init(title: %"preferences.notifications.seed", value: preferences.$isSeedNotificationsEnabled.binding))
-        })
-
         let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "Unknown"
         let appBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "Unknown"
         let libtorrentVersion = TorrentService.version
-        let version = "Pulled: v\(appVersion)-\(appBuild) | LibTorrent: v\(libtorrentVersion)"
+        let version = "Drift: v\(appVersion)-\(appBuild) | LibTorrent: v\(libtorrentVersion)"
         sections.append(.init(id: "version", header: %"preferences.version", footer: version, style: .insetGrouped) {
             PRButtonViewModel(with: .init(title: %"preferences.version.github", value: Just(%"common.open").eraseToAnyPublisher(), selectAction: { [unowned self] in
                 UIApplication.shared.open(.init(string: "https://github.com/dreed-7896/IDownloader")!)

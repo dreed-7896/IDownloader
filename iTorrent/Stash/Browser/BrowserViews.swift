@@ -34,7 +34,7 @@ struct DriftCircleButton: View {
                 .foregroundStyle(tint)
                 .frame(width: size, height: size)
                 .background(Circle().fill(Color.sS2))
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
+                .overlay(Circle().strokeBorder(Color.sBorder, lineWidth: 1))
                 .contentShape(Circle())
         }
         .buttonStyle(DriftPressStyle())
@@ -60,7 +60,7 @@ struct DriftCapsuleButton: View {
             .frame(maxWidth: .infinity)
             .frame(height: 46)
             .background(Capsule().fill(prominent ? Color.sMint : Color.sS2))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(prominent ? 0 : 0.07), lineWidth: 1))
+            .overlay(Capsule().strokeBorder((prominent ? Color.clear : Color.sBorder), lineWidth: 1))
             .contentShape(Capsule())
         }
         .buttonStyle(DriftPressStyle())
@@ -94,17 +94,6 @@ private struct GlowBackground: View {
     }
 }
 
-private struct SectionHeader: View {
-    let title: String
-
-    var body: some View {
-        Text(title)
-            .font(.sInter(13, .semibold))
-            .foregroundStyle(Color.sText3)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 // MARK: - Start page
 
 struct StartPageView: View {
@@ -113,80 +102,54 @@ struct StartPageView: View {
     var onAdd: () -> Void
 
     @ObservedObject private var store = BrowserStore.shared
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 4)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: 4)
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 30) {
-                logo.padding(.top, 52)
-
-                LazyVGrid(columns: columns, spacing: 20) {
-                    ForEach(store.favorites) { favorite in
-                        Button { onOpen(favorite.url) } label: {
-                            VStack(spacing: 8) {
-                                SiteIcon(title: favorite.title, url: favorite.url, iconURL: favorite.iconURL, size: 60, cornerRadius: 17)
-                                    .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
-                                Text(favorite.title)
-                                    .font(.sInter(12, .medium))
-                                    .foregroundStyle(Color.sText2)
-                                    .lineLimit(1)
+        GeometryReader { proxy in
+            ScrollView {
+                // The logo and the square site tiles sit in the middle of the screen.
+                VStack(spacing: 34) {
+                    logo
+                    LazyVGrid(columns: columns, spacing: 18) {
+                        ForEach(store.favorites) { favorite in
+                            Button { onOpen(favorite.url) } label: {
+                                VStack(spacing: 7) {
+                                    PageThumbnail(title: favorite.title, url: favorite.url, iconURL: favorite.iconURL,
+                                                  aspectRatio: 1, cornerRadius: 18, iconScale: 0.5)
+                                        .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
+                                    Text(favorite.title)
+                                        .font(.sInter(12, .medium))
+                                        .foregroundStyle(Color.sText2)
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(DriftPressStyle())
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    store.favorites.removeAll { $0.id == favorite.id }
+                                } label: { Label("Remove from start page", image: Icon.delete.assetName) }
+                            }
+                        }
+                        Button(action: onAdd) {
+                            VStack(spacing: 7) {
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(Color.sText3.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .overlay(Icon.add.view(24).foregroundStyle(Color.sText2))
+                                Text("Add").font(.sInter(12, .medium)).foregroundStyle(Color.sText3)
                             }
                             .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(DriftPressStyle())
-                        .contextMenu {
-                            Button(role: .destructive) {
-                                store.favorites.removeAll { $0.id == favorite.id }
-                            } label: { Label("Remove from start page", systemImage: "minus.circle") }
-                        }
+                        .accessibilityLabel("Add to start page")
                     }
-                    Button(action: onAdd) {
-                        VStack(spacing: 8) {
-                            RoundedRectangle(cornerRadius: 17, style: .continuous)
-                                .strokeBorder(Color.sText3.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                                .frame(width: 60, height: 60)
-                                .overlay(Icon.add.view(24).foregroundStyle(Color.sText2))
-                            Text("Add").font(.sInter(12, .medium)).foregroundStyle(Color.sText3)
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(DriftPressStyle())
-                    .accessibilityLabel("Add to start page")
+                    .padding(.horizontal, 18)
                 }
-                .padding(.horizontal, 14)
-
-                if !store.bookmarks.isEmpty {
-                    VStack(spacing: 12) {
-                        SectionHeader(title: "Bookmarks").padding(.horizontal, 20)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(alignment: .top, spacing: 12) {
-                                ForEach(store.bookmarks.prefix(20)) { bookmark in
-                                    Button { onOpen(bookmark.url) } label: {
-                                        VStack(alignment: .leading, spacing: 8) {
-                                            PageThumbnail(title: bookmark.title, url: bookmark.url, iconURL: bookmark.iconURL,
-                                                          aspectRatio: 0.75, cornerRadius: 14)
-                                            HStack(spacing: 6) {
-                                                SiteIcon(title: bookmark.title, url: bookmark.url, iconURL: bookmark.iconURL,
-                                                         size: 16, cornerRadius: 4)
-                                                Text(bookmark.title)
-                                                    .font(.sInter(12, .medium))
-                                                    .foregroundStyle(Color.sText2)
-                                                    .lineLimit(1)
-                                            }
-                                        }
-                                        .frame(width: 120)
-                                    }
-                                    .buttonStyle(DriftPressStyle())
-                                }
-                            }
-                            .padding(.horizontal, 20)
-                        }
-                    }
-                }
-
-                tipCard.padding(.horizontal, 16)
+                .padding(.vertical, 24)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
-            .padding(.bottom, 28)
         }
         .background(GlowBackground(muted: isPrivate))
     }
@@ -199,32 +162,17 @@ struct StartPageView: View {
                     .padding(.bottom, 4)
             }
             Text(isPrivate ? "Private" : "Drift")
-                .font(.sDisplay(56, .heavy))
-                .tracking(-1.8)
+                .font(.sDisplay(52, .heavy))
+                .tracking(-1.6)
                 .foregroundStyle(LinearGradient(colors: isPrivate ? [Color.sText, Color.sText2] : [Brand.mint, Brand.teal],
                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
                 .shadow(color: (isPrivate ? Color.clear : Brand.mint).opacity(0.25), radius: 18)
-            Text(isPrivate ? "History and cookies from this tab are forgotten" : "Browse, watch and save")
-                .font(.sInter(13, .medium))
-                .foregroundStyle(Color.sText3)
-        }
-    }
-
-    private var tipCard: some View {
-        HStack(spacing: 14) {
-            Icon.saveVideo.view(20)
-                .foregroundStyle(Color.sOnAccent)
-                .frame(width: 40, height: 40)
-                .background(Circle().fill(Color.sMint))
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Save any video").font(.sInter(14, .semibold)).foregroundStyle(Color.sText)
-                Text("Play it, then tap the round download button.").font(.sInter(13)).foregroundStyle(Color.sText3)
+            if isPrivate {
+                Text("History and cookies from this tab are forgotten")
+                    .font(.sInter(13, .medium))
+                    .foregroundStyle(Color.sText3)
             }
-            Spacer(minLength: 0)
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.sS1.opacity(0.75)))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
     }
 }
 
@@ -293,7 +241,7 @@ struct TabsView: View {
             .padding(.top, 12)
             .padding(.bottom, 8)
             .background(Color.sS1.ignoresSafeArea(edges: .bottom))
-            .overlay(Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1), alignment: .top)
+            .overlay(Rectangle().fill(Color.sDivider).frame(height: 1), alignment: .top)
         }
         .background(Color.sBg.ignoresSafeArea())
     }
@@ -330,7 +278,7 @@ private struct TabCard: View {
                     Spacer(minLength: 34)
                 }
                 .padding(.leading, 11)
-                .frame(height: 38)
+                .frame(height: 34)
                 .background(selected ? Color.sS3 : Color.sS2)
 
                 ZStack {
@@ -347,14 +295,14 @@ private struct TabCard: View {
                         .padding(8)
                     }
                 }
-                .aspectRatio(0.78, contentMode: .fit)
+                .aspectRatio(1.3, contentMode: .fit)
                 .frame(maxWidth: .infinity, alignment: .top)
                 .clipped()
             }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(selected ? Color.sMint : Color.white.opacity(0.08), lineWidth: selected ? 2.5 : 1)
+                    .strokeBorder(selected ? Color.sMint : Color.sBorder, lineWidth: selected ? 2.5 : 1)
             )
             .shadow(color: .black.opacity(0.25), radius: 10, y: 5)
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -367,7 +315,7 @@ private struct TabCard: View {
                     .foregroundStyle(Color.sText)
                     .frame(width: 24, height: 24)
                     .background(Circle().fill(Color.sBg.opacity(0.65)))
-                    .frame(width: 46, height: 38)
+                    .frame(width: 44, height: 34)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -483,7 +431,7 @@ private struct MediaRow: View {
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.sS1))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.sBorder, lineWidth: 1))
         .contextMenu {
             Button { UIPasteboard.general.url = media.url } label: { Label("Copy video link", systemImage: "doc.on.doc") }
         }
@@ -494,32 +442,29 @@ private struct MediaRow: View {
 
 struct LibraryView: View {
     var onOpen: (URL) -> Void
+    var onOpenInNewTab: (URL) -> Void
     var onClose: () -> Void
 
     @ObservedObject private var store = BrowserStore.shared
     @State private var section: Int
+    @State private var folderID: UUID?
     @State private var confirmClear = false
+    @State private var prompt: LibraryPrompt?
+    @State private var promptText = ""
 
-    init(initialSection: Int = 0, onOpen: @escaping (URL) -> Void, onClose: @escaping () -> Void) {
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: 3)
+
+    init(initialSection: Int = 0, onOpen: @escaping (URL) -> Void, onOpenInNewTab: @escaping (URL) -> Void,
+         onClose: @escaping () -> Void) {
         self.onOpen = onOpen
+        self.onOpenInNewTab = onOpenInNewTab
         self.onClose = onClose
         _section = State(initialValue: initialSection)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .center, spacing: 10) {
-                Text(section == 0 ? "Bookmarks" : "History")
-                    .font(.sDisplay(30, .heavy)).tracking(-0.8).foregroundStyle(Color.sText)
-                Spacer()
-                if section == 1, !store.history.isEmpty {
-                    DriftCircleButton(icon: .delete, label: "Clear history", tint: .sCoral) { confirmClear = true }
-                }
-                DriftCircleButton(icon: .stop, label: "Close", action: onClose)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 22)
-
+            header
             Picker("", selection: $section) {
                 Text("Bookmarks").tag(0)
                 Text("History").tag(1)
@@ -527,27 +472,12 @@ struct LibraryView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal, 20)
 
-            if section == 0, store.bookmarks.isEmpty {
-                emptyState(.bookmark, "No bookmarks yet", "Open the menu on any page and choose Add to bookmarks.")
-            } else if section == 1, store.history.isEmpty {
+            if section == 0 {
+                bookmarksGrid
+            } else if store.history.isEmpty {
                 emptyState(.history, "No history", "Pages you visit appear here.")
             } else {
-                List {
-                    if section == 0 {
-                        ForEach(store.bookmarks) { bookmark in
-                            bookmarkRow(bookmark)
-                        }
-                        .onDelete { store.bookmarks.remove(atOffsets: $0) }
-                        .onMove { store.bookmarks.move(fromOffsets: $0, toOffset: $1) }
-                    } else {
-                        ForEach(store.history) { entry in
-                            historyRow(entry)
-                        }
-                        .onDelete { offsets in store.removeHistory(Set(offsets.map { store.history[$0].id })) }
-                    }
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                historyList
             }
         }
         .background(Color.sBg.ignoresSafeArea())
@@ -555,6 +485,194 @@ struct LibraryView: View {
             Button("Cancel", role: .cancel) {}
             Button("Clear", role: .destructive) { store.clearHistory() }
         }
+        .alert(prompt?.title ?? "", isPresented: Binding(get: { prompt != nil }, set: { if !$0 { prompt = nil } })) {
+            TextField(prompt?.placeholder ?? "", text: $promptText)
+            Button("Cancel", role: .cancel) { prompt = nil }
+            Button(prompt?.action ?? "Save") { commitPrompt() }
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 10) {
+            if section == 0, let folder = store.folder(folderID) {
+                DriftCircleButton(icon: .back, label: "Back") {
+                    withAnimation(.easeOut(duration: 0.2)) { folderID = folder.parentID }
+                }
+                Text(folder.name)
+                    .font(.sDisplay(26, .heavy)).tracking(-0.6).foregroundStyle(Color.sText).lineLimit(1)
+            } else {
+                Text(section == 0 ? "Bookmarks" : "History")
+                    .font(.sDisplay(30, .heavy)).tracking(-0.8).foregroundStyle(Color.sText)
+            }
+            Spacer()
+            if section == 0 {
+                DriftCircleButton(icon: .folderAdd, label: "New folder") {
+                    promptText = ""
+                    prompt = .newFolder
+                }
+            } else if !store.history.isEmpty {
+                DriftCircleButton(icon: .delete, label: "Clear history", tint: .sCoral) { confirmClear = true }
+            }
+            DriftCircleButton(icon: .stop, label: "Close", action: onClose)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 22)
+    }
+
+    // MARK: Bookmarks
+
+    @ViewBuilder
+    private var bookmarksGrid: some View {
+        let folders = store.folders(in: folderID)
+        let marks = store.bookmarks(in: folderID)
+        if folders.isEmpty, marks.isEmpty {
+            if folderID == nil {
+                emptyState(.bookmark, "No bookmarks yet", "Open the menu on any page and choose Add to bookmarks.")
+            } else {
+                emptyState(.folder, "Empty folder", "Move bookmarks here from their menu.")
+            }
+        } else {
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 18) {
+                    ForEach(folders) { folder in folderTile(folder) }
+                    ForEach(marks) { bookmark in bookmarkTile(bookmark) }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
+            }
+        }
+    }
+
+    private func folderTile(_ folder: BookmarkFolder) -> some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.2)) { folderID = folder.id }
+        } label: {
+            VStack(spacing: 7) {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color.sS2)
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay(folderPreview(folder))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.sBorder, lineWidth: 1))
+                VStack(spacing: 1) {
+                    Text(folder.name).font(.sInter(13, .semibold)).foregroundStyle(Color.sText).lineLimit(1)
+                    Text(countText(store.itemCount(in: folder.id))).font(.sInter(11)).foregroundStyle(Color.sText3)
+                }
+            }
+        }
+        .buttonStyle(DriftPressStyle())
+        .contextMenu {
+            Button {
+                promptText = folder.name
+                prompt = .renameFolder(folder.id)
+            } label: { Label("Rename", image: Icon.edit.assetName) }
+            moveMenu(excluding: folder.id) { store.moveFolder(folder.id, to: $0) }
+            Button(role: .destructive) { store.deleteFolder(folder.id) } label: {
+                Label("Delete folder", image: Icon.delete.assetName)
+            }
+        }
+    }
+
+    /// Up to four of the folder's sites, else a folder glyph.
+    @ViewBuilder
+    private func folderPreview(_ folder: BookmarkFolder) -> some View {
+        let marks = Array(store.bookmarks(in: folder.id).prefix(4))
+        if marks.isEmpty {
+            Icon.folder.view(34).foregroundStyle(Color.sMint)
+        } else {
+            GeometryReader { proxy in
+                let side = max(1, (proxy.size.width - 30) / 2)
+                LazyVGrid(columns: [GridItem(.fixed(side), spacing: 8), GridItem(.fixed(side), spacing: 8)], spacing: 8) {
+                    ForEach(marks) { mark in
+                        SiteIcon(title: mark.title, url: mark.url, iconURL: mark.iconURL, size: side, cornerRadius: side * 0.26)
+                    }
+                }
+                .padding(11)
+            }
+        }
+    }
+
+    private func bookmarkTile(_ bookmark: BrowserBookmark) -> some View {
+        Button { onOpen(bookmark.url) } label: {
+            VStack(spacing: 7) {
+                PageThumbnail(title: bookmark.title, url: bookmark.url, iconURL: bookmark.iconURL,
+                              aspectRatio: 1, cornerRadius: 18, iconScale: 0.45)
+                VStack(spacing: 1) {
+                    Text(bookmark.title).font(.sInter(13, .semibold)).foregroundStyle(Color.sText).lineLimit(1)
+                    Text(Self.host(bookmark.url)).font(.sInter(11)).foregroundStyle(Color.sText3).lineLimit(1)
+                }
+            }
+        }
+        .buttonStyle(DriftPressStyle())
+        .contextMenu {
+            Button { onOpenInNewTab(bookmark.url) } label: { Label("Open in new tab", image: Icon.addSquare.assetName) }
+            Button {
+                promptText = bookmark.title
+                prompt = .renameBookmark(bookmark.id)
+            } label: { Label("Rename", image: Icon.edit.assetName) }
+            moveMenu(excluding: nil) { store.moveBookmark(bookmark.id, to: $0) }
+            Button { UIPasteboard.general.url = bookmark.url } label: { Label("Copy link", image: Icon.copy.assetName) }
+            Button(role: .destructive) { store.bookmarks.removeAll { $0.id == bookmark.id } } label: {
+                Label("Delete", image: Icon.delete.assetName)
+            }
+        }
+    }
+
+    /// "Move to" with the top level and every folder (except `excluded` and what's inside it).
+    private func moveMenu(excluding excluded: UUID?, move: @escaping (UUID?) -> Void) -> some View {
+        Menu {
+            Button { move(nil) } label: { Label("Bookmarks", image: Icon.bookmark.assetName) }
+            ForEach(store.bookmarkFolders.filter { folder in
+                guard let excluded else { return true }
+                return !isInside(folder.id, excluded)
+            }.sorted { store.path(of: $0.id).localizedStandardCompare(store.path(of: $1.id)) == .orderedAscending }) { folder in
+                Button { move(folder.id) } label: { Label(store.path(of: folder.id), image: Icon.folder.assetName) }
+            }
+        } label: { Label("Move to…", image: Icon.folderOpen.assetName) }
+    }
+
+    /// True when `id` is `ancestor` or sits somewhere inside it.
+    private func isInside(_ id: UUID, _ ancestor: UUID) -> Bool {
+        var cursor: UUID? = id
+        while let current = cursor {
+            if current == ancestor { return true }
+            cursor = store.folder(current)?.parentID
+        }
+        return false
+    }
+
+    private func countText(_ count: Int) -> String { count == 1 ? "1 item" : "\(count) items" }
+
+    private static func host(_ url: URL) -> String {
+        var host = url.host ?? url.absoluteString
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        return host
+    }
+
+    private func commitPrompt() {
+        let text = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+        defer { prompt = nil }
+        guard !text.isEmpty, let prompt else { return }
+        switch prompt {
+        case .newFolder: store.addFolder(named: text, in: folderID)
+        case .renameFolder(let id): store.renameFolder(id, to: text)
+        case .renameBookmark(let id): store.renameBookmark(id, to: text)
+        }
+    }
+
+    // MARK: History
+
+    private var historyList: some View {
+        List {
+            ForEach(store.history) { entry in
+                historyRow(entry)
+            }
+            .onDelete { offsets in store.removeHistory(Set(offsets.map { store.history[$0].id })) }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
     }
 
     private func emptyState(_ icon: Icon, _ title: String, _ detail: String) -> some View {
@@ -569,31 +687,6 @@ struct LibraryView: View {
         .padding(.horizontal, 40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.bottom, 60)
-    }
-
-    private func bookmarkRow(_ bookmark: BrowserBookmark) -> some View {
-        Button { onOpen(bookmark.url) } label: {
-            HStack(spacing: 14) {
-                PageThumbnail(title: bookmark.title, url: bookmark.url, iconURL: bookmark.iconURL, aspectRatio: 0.8, cornerRadius: 10)
-                    .frame(width: 56)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(bookmark.title).font(.sInter(15, .semibold)).foregroundStyle(Color.sText).lineLimit(2)
-                    HStack(spacing: 6) {
-                        SiteIcon(title: bookmark.title, url: bookmark.url, iconURL: bookmark.iconURL, size: 14, cornerRadius: 3.5)
-                        Text(bookmark.url.host ?? bookmark.url.absoluteString)
-                            .font(.sInter(12))
-                            .foregroundStyle(Color.sText3)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(DriftPressStyle())
-        .listRowBackground(Color.clear)
-        .listRowSeparatorTint(Color.white.opacity(0.06))
     }
 
     private func historyRow(_ entry: BrowserHistoryEntry) -> some View {
@@ -612,6 +705,33 @@ struct LibraryView: View {
         }
         .buttonStyle(DriftPressStyle())
         .listRowBackground(Color.clear)
-        .listRowSeparatorTint(Color.white.opacity(0.06))
+        .listRowSeparatorTint(Color.sDivider)
+        .contextMenu {
+            Button { onOpenInNewTab(entry.url) } label: { Label("Open in new tab", image: Icon.addSquare.assetName) }
+            Button { UIPasteboard.general.url = entry.url } label: { Label("Copy link", image: Icon.copy.assetName) }
+        }
     }
+}
+
+private enum LibraryPrompt: Equatable {
+    case newFolder
+    case renameFolder(UUID)
+    case renameBookmark(UUID)
+
+    var title: String {
+        switch self {
+        case .newFolder: return "New folder"
+        case .renameFolder: return "Rename folder"
+        case .renameBookmark: return "Rename bookmark"
+        }
+    }
+
+    var placeholder: String {
+        switch self {
+        case .renameBookmark: return "Title"
+        default: return "Folder name"
+        }
+    }
+
+    var action: String { self == .newFolder ? "Create" : "Save" }
 }

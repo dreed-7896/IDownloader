@@ -80,7 +80,7 @@ struct AddDownloadSheet: View {
                 .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.sS1))
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(error != nil ? Color.sCoral : focused ? Color.sMint : Color.white.opacity(0.08),
+                        .strokeBorder(error != nil ? Color.sCoral : focused ? Color.sMint : Color.sBorder,
                                       lineWidth: error != nil || focused ? 1.5 : 1)
                 )
                 .animation(.easeOut(duration: 0.15), value: focused)
@@ -97,13 +97,13 @@ struct AddDownloadSheet: View {
 
             VStack(spacing: 0) {
                 hint(.video, "Web page", "Drift finds the video on the page and remembers the page.")
-                Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1).padding(.leading, 58)
+                Rectangle().fill(Color.sDivider).frame(height: 1).padding(.leading, 58)
                 hint(.file, "File link", "Downloads with up to 16 parallel connections.")
-                Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1).padding(.leading, 58)
+                Rectangle().fill(Color.sDivider).frame(height: 1).padding(.leading, 58)
                 hint(.magnet, "Magnet link", "Starts a torrent.")
             }
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.sS1))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.sBorder, lineWidth: 1))
 
             Spacer(minLength: 0)
 

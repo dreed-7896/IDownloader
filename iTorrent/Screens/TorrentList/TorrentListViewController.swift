@@ -47,12 +47,6 @@ class TorrentListViewController<VM: TorrentListViewModel>: BaseViewController<VM
     private let rehashButton = UIBarButtonItem()
     private let deleteButton = UIBarButtonItem()
 
-    private lazy var searchVC: TLSearchController = {
-        let rssSeacrchViewController = viewModel.rssSearchViewModel.resolveVC()
-        let searchController = TLSearchController(searchResultsController: rssSeacrchViewController)
-        return searchController
-    }()
-
     private let tagsView = makeTagsView()
 
     /// Files and Settings side by side; the accent New button on the right.
@@ -89,11 +83,6 @@ class TorrentListViewController<VM: TorrentListViewModel>: BaseViewController<VM
 
         setup()
 
-        searchVC.searchBar.textDidChangePublisher.assign(to: &viewModel.$searchQuery)
-
-        searchVC.searchBar.cancelButtonClickedPublisher
-            .map { "" }.assign(to: &viewModel.$searchQuery)
-
         addButton.primaryAction = UIAction(title: %"common.add", image: Icon.add.image(22)) { [unowned self] _ in
             presentAddDownloadSheet()
         }
@@ -119,7 +108,6 @@ class TorrentListViewController<VM: TorrentListViewModel>: BaseViewController<VM
         })
 
         Task {
-            // Delay to show SearchBar on screen appear
             disposeBag.bind {
                 viewModel.$sections.uiSink { [unowned self] sections in
                     collectionView.sections.send(sections)
@@ -213,19 +201,10 @@ private extension TorrentListViewController {
         title = viewModel.title
         navigationItem.largeTitleDisplayMode = .always
         setupCollectionView()
-        setupSearch()
     }
 
     func setupCollectionView() {
         collectionView.allowsMultipleSelectionDuringEditing = true
-    }
-
-    func setupSearch() {
-        searchVC.showsSearchResultsController = false
-        searchVC.searchBar.placeholder = %"common.search"
-
-
-        navigationItem.searchController = searchVC
     }
 
     func updateSortingMenu(with selected: ViewModel.Sort, reverced: Bool, isGrouped: Bool) {
@@ -253,10 +232,6 @@ private extension TorrentListViewController {
 private extension TorrentListViewController {
     func binding() {
         disposeBag.bind {
-            searchVC.isActivePublisher.sink { [unowned self] isActive in
-                viewModel.searchPresented = isActive
-            }
-
             viewModel.$filterButtons.removeDuplicates().sink { [unowned self] buttons in
                 tagsView.titles = buttons
                 guard let filter = viewModel.filter else {

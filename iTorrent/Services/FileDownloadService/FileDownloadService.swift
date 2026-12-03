@@ -28,6 +28,8 @@ struct FileDownload: Codable, Identifiable {
     var kind: Kind?
     /// Extra request headers (Referer, User-Agent) captured from the browser.
     var headers: [String: String]?
+    /// The site's picture for the video (player poster or og:image); saved by `PosterStore`.
+    var poster: URL?
     enum Kind: String, Codable { case file, hls }
     var isHLS: Bool { kind == .hls }
     var progress: Double { totalBytes > 0 ? min(1, Double(receivedBytes) / Double(totalBytes)) : 0 }
@@ -132,7 +134,7 @@ final class FileDownloadService: NSObject, ObservableObject, URLSessionDownloadD
 
     @discardableResult
     func add(_ url: URL, page: URL? = nil, title: String? = nil, kind: FileDownload.Kind? = nil,
-             headers: [String: String]? = nil, name: String? = nil) -> UUID? {
+             headers: [String: String]? = nil, name: String? = nil, poster: URL? = nil) -> UUID? {
         guard ["http", "https"].contains(url.scheme?.lowercased()), url.host != nil else { return nil }
         let kind = kind ?? (HLSDownloader.isPlaylist(url) ? .hls : nil)
         if let existing = downloads.first(where: { $0.url == url && $0.state != .completed }) {
@@ -141,6 +143,7 @@ final class FileDownloadService: NSObject, ObservableObject, URLSessionDownloadD
                 downloads[index].title = downloads[index].title ?? title
                 publish(existing.id)
             }
+            if let poster { PosterStore.shared.fetch(poster, for: existing.id, headers: headers) }
             if [.paused, .failed].contains(existing.state) { resume(existing.id) }
             DownloadQueue.shared.startPendingDownloads()
             return existing.id
@@ -150,6 +153,8 @@ final class FileDownloadService: NSObject, ObservableObject, URLSessionDownloadD
                                 page: page == url ? nil : page, title: title)
         item.kind = kind
         item.headers = headers
+        item.poster = poster
+        if let poster { PosterStore.shared.fetch(poster, for: item.id, headers: headers) }
         if kind == .hls { item.name = HLSDownloader.fileName(title: title, url: url, fragmented: false) }
         downloads.insert(item, at: 0)
         publish(item.id)
@@ -170,7 +175,7 @@ final class FileDownloadService: NSObject, ObservableObject, URLSessionDownloadD
         }
         let result = await PageMediaResolver.resolve(page ?? url)
         guard result.isPage else { return add(url, page: link.page, title: link.title) }
-        if let media = result.media { return add(media, page: page, title: link.title ?? result.title) }
+        if let media = result.media { return add(media, page: page, title: link.title ?? result.title, poster: result.image) }
         if let existing = downloads.first(where: { $0.url == url && $0.state == .failed }) { return existing.id }
         var item = FileDownload(url: url, name: link.title ?? result.title ?? url.host ?? "Web page", state: .failed,
                                 requestedParts: 1, page: url, title: link.title ?? result.title)
@@ -294,6 +299,7 @@ final class FileDownloadService: NSObject, ObservableObject, URLSessionDownloadD
             downloads.remove(at: index)
         }
         samples[id] = nil
+        if deleteFiles { PosterStore.shared.remove(id) }
         save()
     }
 
