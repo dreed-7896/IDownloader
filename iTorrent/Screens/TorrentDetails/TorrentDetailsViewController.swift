@@ -185,7 +185,7 @@ struct TorrentDetailsView: View {
                     .padding(.horizontal, 10)
                     .frame(height: 24)
                     .background(Capsule().fill(Color.sS2))
-                    if snapshot.isPrivate {
+                    if model.torrentHandle.isPrivate {
                         HStack(spacing: 5) {
                             Icon.lock.view(12)
                             Text("Private")
