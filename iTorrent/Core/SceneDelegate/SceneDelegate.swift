@@ -123,16 +123,18 @@ class SceneDelegate: MvvmSceneDelegate {
 
     func sceneDidBecomeActive(_ scene: UIScene) {
         appLock?.didBecomeActive()
-        resetAlternateIcon()
+        syncIconWithAccent()
         consumeSharedLinks()
         NotificationCenter.default.post(name: .init("fileDownloadsBecameActive"), object: nil)
     }
 
-    /// Picking an accent color used to switch to a matching icon; the app has one icon now.
-    private func resetAlternateIcon() {
-        let application = UIApplication.shared
-        guard application.supportsAlternateIcons, application.alternateIconName != nil else { return }
-        application.setAlternateIconName(nil)
+    /// The icon matches the accent (after the accent was reset on update, or icons from before).
+    /// Shortly after becoming active: iOS can refuse an icon change made during activation.
+    private func syncIconWithAccent() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            guard UIApplication.shared.applicationState == .active else { return }
+            AccentIcon.apply(for: PreferencesStorage.shared.tintColor)
+        }
     }
 
     func sceneWillResignActive(_ scene: UIScene) {

@@ -51,8 +51,9 @@ private extension PRColorPickerCell {
         for color in colors {
             let view = makeColorView(color)
             view.addAction(.init { _ in
-                // Only the accent changes: the app keeps its one icon.
                 PreferencesStorage.shared.tintColor = color
+                // The icon's card takes the same color.
+                AccentIcon.apply(for: color)
             }, for: .touchUpInside)
             colorsStack.addArrangedSubview(view)
         }
@@ -83,6 +84,8 @@ extension PRColorPickerCell {
     class Delegates: DelegateObject<PRColorPickerCell>, UIColorPickerViewControllerDelegate {
         func colorPickerViewController(_ viewController: UIColorPickerViewController, didSelect color: UIColor, continuously: Bool) {
             PreferencesStorage.shared.tintColor = color
+            // A custom color has no icon of its own: the main icon (once the color is chosen).
+            if !continuously { AccentIcon.apply(for: color) }
         }
     }
 }

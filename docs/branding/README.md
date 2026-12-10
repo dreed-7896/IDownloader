@@ -8,3 +8,7 @@ It is used as is for the app icon
 (`iTorrent/Core/Assets/Assets.xcassets/AppIcons/AppIcon.appiconset/Drift.png`) and the source
 listing, and with rounded corners for the launch screen logo
 (`iTorrent/Core/Assets/Assets.xcassets/DownloaderLogo.imageset`, 256 pt at 1x, 2x and 3x).
+
+Each accent preset in Settings has a copy with the card in that color (the iOS dark-mode system
+color), `AppIcon-Blue` … `AppIcon-Cyan`, made by `recolor_icons.py`. Picking a preset switches to
+its icon; the default green and custom colors use the main icon.
