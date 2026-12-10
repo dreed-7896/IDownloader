@@ -3,7 +3,8 @@
 //  Drift
 //
 //  What is transferring right now, across file downloads and torrents: how many, how fast and
-//  how far along. Shown on the Downloads screen and on the browser dock's Downloads button.
+//  how far along. Shown on the Downloads screen, on the browser dock's Downloads button and in
+//  the Live Activity.
 //
 
 import Combine
@@ -19,6 +20,18 @@ final class DownloadActivity: ObservableObject {
     @Published private(set) var progress: Double?
     /// Combined download speed of everything running (bytes per second).
     @Published private(set) var speed: UInt64 = 0
+    /// All of it at once, for the Live Activity.
+    @Published private(set) var summary = Summary()
+
+    struct Summary: Equatable {
+        var count = 0
+        var progress: Double?
+        var speed: UInt64 = 0
+        /// The download's name when only one is running.
+        var name: String?
+        /// Seconds until everything with a known size is done at the current speed.
+        var secondsLeft: Double?
+    }
 
     private var subscriptions = Set<AnyCancellable>()
 
@@ -35,7 +48,8 @@ final class DownloadActivity: ObservableObject {
 
     private func refresh() {
         let files = FileDownloadService.shared.downloads.filter { $0.isActive || $0.state == .queued }
-        let torrents = TorrentService.shared.torrents.values.filter { $0.snapshot.friendlyState == .downloading }
+        // Fetching a magnet's metadata counts: it's the start of the download.
+        let torrents = TorrentService.shared.torrents.values.filter { [.downloading, .downloadingMetadata].contains($0.snapshot.friendlyState) }
         let count = files.count + torrents.count
         var done: Double = 0
         var total: Double = 0
@@ -50,21 +64,17 @@ final class DownloadActivity: ObservableObject {
         let combined = total > 0 ? min(1, done / total) : nil
         let fileSpeed = files.filter(\.isActive).reduce(UInt64(0)) { $0 + $1.speed }
         let torrentSpeed = torrents.reduce(UInt64(0)) { $0 + UInt64($1.snapshot.downloadRate) }
+        let totalSpeed = fileSpeed + torrentSpeed
         if activeCount != count { activeCount = count }
         if progress != combined { progress = combined }
-        if speed != fileSpeed + torrentSpeed { speed = fileSpeed + torrentSpeed }
+        if speed != totalSpeed { speed = totalSpeed }
+
+        let name = count == 1 ? (files.first?.name ?? torrents.first?.snapshot.name) : nil
+        let secondsLeft = totalSpeed > 0 && total > done ? (total - done) / Double(totalSpeed) : nil
+        let next = Summary(count: count, progress: combined, speed: totalSpeed, name: name, secondsLeft: secondsLeft)
+        if summary != next { summary = next }
     }
 
     /// "850 KB/s", "1.2 MB/s", "12 MB/s".
-    static func compactSpeed(_ bytesPerSecond: UInt64) -> String {
-        let units = ["B", "KB", "MB", "GB"]
-        var value = Double(bytesPerSecond)
-        var unit = 0
-        while value >= 1000, unit < units.count - 1 {
-            value /= 1024
-            unit += 1
-        }
-        let number = value < 10 && unit > 0 ? String(format: "%.1f", value) : String(Int(value.rounded()))
-        return "\(number) \(units[unit])/s"
-    }
+    static func compactSpeed(_ bytesPerSecond: UInt64) -> String { bytesPerSecond.compactSpeed }
 }

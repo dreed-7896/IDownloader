@@ -79,7 +79,7 @@ iOS lets a share extension open its app only through a workaround. If iOS refuse
 - Files browser with thumbnails, and a video gallery with duration badges
 - Built-in VLC player with AirPlay and Picture in Picture, 10-second skip buttons, double-tap to skip, and streaming from web pages
 - Download thumbnails use the site's own picture for the video (player poster or page image) when there is one
-- Live Activities and Dynamic Island progress
+- One Live Activity for everything downloading: overall progress, how many (or the name of the only one), combined speed and time left; the Dynamic Island shows the progress ring and the live speed, and tapping opens Downloads
 - RSS feeds, WebDAV sharing and Files app integration
 - Background downloads, app lock, iPhone and iPad layouts
 

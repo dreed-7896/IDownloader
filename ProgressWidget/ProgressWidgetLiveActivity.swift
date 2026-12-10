@@ -4,11 +4,13 @@
 //
 //  Created by Даниил Виноградов on 06.04.2024.
 //
+//  The downloads Live Activity: one for everything that's downloading. The lock screen shows the
+//  overall progress ring, how many downloads (or the name of the only one), the combined speed
+//  and the time left. The Dynamic Island shows the ring and the speed. Tapping opens Downloads.
+//
 
 #if canImport(ActivityKit)
 import ActivityKit
-import AppIntents
-import MarqueeText
 import SwiftUI
 import WidgetKit
 
@@ -25,6 +27,11 @@ extension ActivityViewContext<ProgressWidgetAttributes> {
         }
     }
 
+    var tint: Color { Color(uiColor: tintColor) }
+
+    /// Opens Downloads in the app.
+    var downloadsURL: URL? { URL(string: "Pulled:downloads") }
+
     private static var tintColor: UIColor {
         guard let data = Self.userDefaults.data(forKey: "preferencesTintColor")
         else { return .tintColor }
@@ -32,69 +39,67 @@ extension ActivityViewContext<ProgressWidgetAttributes> {
     }
 }
 
+extension ProgressWidgetAttributes.ContentState {
+    /// "42%".
+    var percent: String { "\(Int((min(1, max(0, progress)) * 100).rounded(.down)))%" }
+
+    /// "2.4 MB/s · 5 min left", or what it's waiting for while nothing moves.
+    var detail: String {
+        guard downSpeed > 0 else {
+            return state == .downloadingMetadata ? "Starting…" : "Waiting…"
+        }
+        return timeRemainig.isEmpty ? downSpeed.compactSpeed : "\(downSpeed.compactSpeed) · \(timeRemainig)"
+    }
+}
+
 struct ProgressWidgetLiveActivity: Widget {
     var body: some WidgetConfiguration {
         let config = ActivityConfiguration(for: ProgressWidgetAttributes.self) { context in
-            // Lock screen/banner UI goes here
-
-            if #available(iOS 18, *) {
-                ProgressWidgetLiveActivityWatchSupportContent(context: context)
-                    .tint(Color(uiColor: context.tintColor))
-                    .padding()
-            } else {
-                ProgressWidgetLiveActivityContent(context: context)
-                    .tint(Color(uiColor: context.tintColor))
-                    .padding()
-            }
+            // Lock screen and banner
+            DownloadsActivityContent(context: context)
+                .widgetURL(context.downloadsURL)
         } dynamicIsland: { context in
             DynamicIsland {
-                // Expanded UI goes here.  Compose the expanded UI through
-                // various regions, like leading/trailing/center/bottom
                 DynamicIslandExpandedRegion(.leading) {
-                    LeadingView(context: context)
+                    DownloadsRing(progress: context.state.progress, tint: context.tint, lineWidth: 4, arrowSize: 14)
+                        .frame(width: 44, height: 44)
+                        .padding(.leading, 6)
+                        .padding(.top, 6)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    if context.state.state == .seeding {
-                        Image(systemName: "arrow.up.to.line")
-                    } else {
-                        Text(String("\(String(format: "%.2f", context.state.progress * 100))%")).padding(.top, 2)
-                    }
+                    Text(context.state.percent)
+                        .font(.title2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(context.tint)
+                        .padding(.trailing, 6)
+                        .padding(.top, 12)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack {
-                        HStack {
-                            Text(context.state.name).padding(.top, 2)
-                            Spacer()
-                            if context.state.state == .downloading {
-                                Text(context.state.timeRemainig)
-                            }
-
-                            if #available(iOS 17.0, *),
-                               context.state.state == .seeding
-                            {
-                                let intent = {
-                                    let intent = PauseTorrentIntent()
-                                    intent.torrentHash = context.attributes.hash
-                                    return intent
-                                }()
-                                PauseButton(intent: intent)
-                            }
-                        }
-                        ProgressView(value: context.state.progress)
-                            .progressViewStyle(.linear)
-                            .padding([.leading, .trailing], 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(context.state.name)
+                            .font(.headline)
+                            .lineLimit(1)
+                        Text(context.state.detail)
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
-                    .tint(Color(uiColor: context.tintColor))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
                 }
             } compactLeading: {
-                LeadingView(context: context)
+                DownloadsRing(progress: context.state.progress, tint: context.tint, lineWidth: 2.5, arrowSize: 8)
+                    .frame(width: 20, height: 20)
             } compactTrailing: {
-                TrailingView(context: context)
+                Text(context.state.downSpeed > 0 ? context.state.downSpeed.compactSpeed : context.state.percent)
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(context.tint)
+                    .lineLimit(1)
             } minimal: {
-                TrailingView(context: context)
+                DownloadsRing(progress: context.state.progress, tint: context.tint, lineWidth: 2.5, arrowSize: 8)
+                    .frame(width: 20, height: 20)
             }
-            .widgetURL(URL(string: "Pulled:hash:\(context.attributes.hash)"))
-            .keylineTint(Color(uiColor: context.tintColor))
+            .widgetURL(context.downloadsURL)
+            .keylineTint(context.tint)
         }
 
         if #available(iOS 18.0, *) {
@@ -105,190 +110,95 @@ struct ProgressWidgetLiveActivity: Widget {
     }
 }
 
+/// The lock screen layout, with a smaller one for the Apple Watch and CarPlay (iOS 18).
+struct DownloadsActivityContent: View {
+    let context: ActivityViewContext<ProgressWidgetAttributes>
+
+    var body: some View {
+        if #available(iOS 18, *) {
+            DownloadsActivityFamilyContent(context: context)
+        } else {
+            DownloadsActivityLockScreen(context: context)
+        }
+    }
+}
+
 @available(iOS 18.0, *)
-struct ProgressWidgetLiveActivityWatchSupportContent: View {
-    @Environment(\.activityFamily) var activityFamily
-    @State var context: ActivityViewContext<ProgressWidgetAttributes>
+struct DownloadsActivityFamilyContent: View {
+    @Environment(\.activityFamily) private var activityFamily
+    let context: ActivityViewContext<ProgressWidgetAttributes>
 
     var body: some View {
-        if activityFamily == .medium {
-            ProgressWidgetLiveActivityContent(context: context)
-        } else {
-            VStack(spacing: 8) {
-                HStack {
-                    MarqueeText(
-                        text: context.state.name,
-                        font: UIFont.preferredFont(forTextStyle: .caption1),
-                        leftFade: 16,
-                        rightFade: 16,
-                        startDelay: 3)
-                    Spacer()
+        if activityFamily == .small {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    DownloadsRing(progress: context.state.progress, tint: context.tint, lineWidth: 3, arrowSize: 9)
+                        .frame(width: 24, height: 24)
+                    Text(context.state.name)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
                 }
                 HStack {
-                    switch context.state.state {
-                    case .checkingFiles:
-                        Text(context.state.state.name)
-                        Spacer()
-                    case .downloadingMetadata:
-                        Text(context.state.state.name)
-                        Spacer()
-                    case .downloading:
-                        Text(String("\(context.state.downSpeed.bitrateToHumanReadable)/s ↓"))
-                        Spacer()
-                        Text(String("\(context.state.upSpeed.bitrateToHumanReadable)/s ↑"))
-                    case .finished:
-                        Text(context.state.state.name)
-                        Spacer()
-                    case .seeding:
-                        Text(context.state.state.name)
-                        Spacer()
-                        Text(String("\(context.state.upSpeed.bitrateToHumanReadable)/s ↑"))
-                    case .checkingResumeData:
-                        Text(context.state.state.name)
-                        Spacer()
-                    case .paused:
-                        Text(context.state.state.name)
-                        Spacer()
-                    case .storageError:
-                        EmptyView()
-                    }
+                    Text(context.state.downSpeed > 0 ? context.state.downSpeed.compactSpeed : context.state.detail)
+                    Spacer(minLength: 4)
+                    Text(context.state.percent)
                 }
-                .font(.caption2)
-                .foregroundColor(.secondary)
-
-                HStack {
-                    ProgressView(value: context.state.progress)
-                        .progressViewStyle(.linear)
-                    Text(String("\(String(format: "%.2f", context.state.progress * 100))%"))
-                        .font(.caption2)
-                        .monospaced()
-                }
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
             }
-            .widgetURL(URL(string: "Pulled:hash:\(context.attributes.hash)"))
+            .padding(10)
+        } else {
+            DownloadsActivityLockScreen(context: context)
         }
     }
 }
 
-struct ProgressWidgetLiveActivityContent: View {
-    @State var context: ActivityViewContext<ProgressWidgetAttributes>
+struct DownloadsActivityLockScreen: View {
+    let context: ActivityViewContext<ProgressWidgetAttributes>
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack {
+        HStack(spacing: 14) {
+            DownloadsRing(progress: context.state.progress, tint: context.tint, lineWidth: 4.5, arrowSize: 16)
+                .frame(width: 48, height: 48)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(context.state.name)
-                Spacer()
-
-                if #available(iOS 17.0, *),
-                   context.state.state == .seeding
-                {
-                    let intent = {
-                        let intent = PauseTorrentIntent()
-                        intent.torrentHash = context.attributes.hash
-                        return intent
-                    }()
-                    PauseButton(intent: intent)
-                }
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(context.state.detail)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            HStack {
-                switch context.state.state {
-                case .checkingFiles:
-                    Text(context.state.state.name)
-                case .downloadingMetadata:
-                    Text(context.state.state.name)
-                case .downloading:
-                    Text(String("\(context.state.downSpeed.bitrateToHumanReadable)/s ↓"))
-                    Text(String(" | "))
-                    Text(String("\(context.state.upSpeed.bitrateToHumanReadable)/s ↑"))
-                case .finished:
-                    Text(context.state.state.name)
-                case .seeding:
-                    Text(context.state.state.name)
-                    Text(String(" | "))
-                    Text(String("\(context.state.upSpeed.bitrateToHumanReadable)/s ↑"))
-                case .checkingResumeData:
-                    Text(context.state.state.name)
-                case .paused:
-                    Text(context.state.state.name)
-                case .storageError:
-                    EmptyView()
-                }
-
-                Spacer()
-                Text(String("\(String(format: "%.2f", context.state.progress * 100))%"))
-            }
-            .font(.subheadline)
-            .foregroundColor(.secondary)
-
-            ProgressView(value: context.state.progress)
-                .progressViewStyle(.linear)
+            Spacer(minLength: 8)
+            Text(context.state.percent)
+                .font(.title2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(context.tint)
         }
-        .widgetURL(URL(string: "Pulled:hash:\(context.attributes.hash)"))
+        .padding(16)
     }
 }
 
-@available(iOS 17.0, *)
-struct PauseButton: View {
-    let intent: any LiveActivityIntent
+/// Overall progress as a ring, with a down arrow in the middle.
+struct DownloadsRing: View {
+    var progress: Double
+    var tint: Color
+    var lineWidth: CGFloat
+    var arrowSize: CGFloat
 
     var body: some View {
-        Button(intent: intent) {
-            Image(systemName: "pause.fill")
+        ZStack {
+            Circle()
+                .stroke(tint.opacity(0.25), lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0, to: max(0.02, min(1, progress)))
+                .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Image(systemName: "arrow.down")
+                .font(.system(size: arrowSize, weight: .bold))
+                .foregroundStyle(tint)
         }
+        .padding(lineWidth / 2)
     }
 }
-
-struct LeadingView: View {
-    @State var context: ActivityViewContext<ProgressWidgetAttributes>
-
-    var body: some View {
-        switch context.state.state {
-        case .downloading:
-            Text(String("\(context.state.downSpeed.bitrateToHumanReadable)/s"))
-        case .checkingFiles:
-            Image(systemName: "arrow.triangle.2.circlepath")
-        case .downloadingMetadata:
-            Image(systemName: "arrow.up.arrow.down")
-        case .finished:
-            EmptyView()
-        case .seeding:
-            Text(String("\(context.state.upSpeed.bitrateToHumanReadable)/s"))
-        case .checkingResumeData:
-            Image(systemName: "arrow.triangle.2.circlepath")
-        case .paused:
-            Image(systemName: "pause.fill")
-        case .storageError:
-            EmptyView()
-        }
-    }
-}
-
-struct TrailingView: View {
-    @State var context: ActivityViewContext<ProgressWidgetAttributes>
-
-    var body: some View {
-        if context.state.state == .seeding {
-            Image(systemName: "arrow.up.to.line")
-        } else {
-            ProgressView(value: context.state.progress)
-                .progressViewStyle(.circular)
-                .tint(Color(uiColor: context.tintColor))
-        }
-    }
-}
-
-// #Preview("Progress",
-//         as: .dynamicIsland(.compact),
-//         using: ProgressWidgetAttributes(name: "Test torrent", hash: "")
-// ) {
-//    ProgressWidgetLiveActivity()
-// } contentStates: {
-//    ProgressWidgetAttributes.ContentState(progress: 0.2, downSpeed: 2000, upSpeed: 1000, timeRemainig: "Осталось САСАТБ", timeStamp: .now)
-// }
-
-// #Preview("Notification", as: .content, using: ProgressWidgetAttributes(name: "Test torrent", hash: "")) {
-//    ProgressWidgetLiveActivity()
-// } contentStates: {
-//    ProgressWidgetAttributes.ContentState(progress: 0.2, downSpeed: 2000, upSpeed: 1000, timeRemainig: "Осталось САСАТБ", timeStamp: .now)
-//    ProgressWidgetAttributes.ContentState(progress: 0.7, downSpeed: 12000000, upSpeed: 1000000, timeRemainig: "Осталось САСАТБ", timeStamp: .now)
-// }
 #endif

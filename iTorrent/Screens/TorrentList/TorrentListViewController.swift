@@ -194,6 +194,11 @@ private extension TorrentListViewController {
         dockHost.sizingOptions = .intrinsicContentSize
         dock.backgroundColor = .clear
         dock.translatesAutoresizingMaskIntoConstraints = false
+        // Exactly as tall as its content (see the height constraint below). Sized by its content alone,
+        // the dock tied with the empty state (also sized by its content), and the spare height could
+        // go to the dock, whose card is centered in it: that lifted the card far above the bottom edge.
+        dock.setContentHuggingPriority(.required, for: .vertical)
+        dock.setContentCompressionResistancePriority(.required, for: .vertical)
         view.addSubview(dock)
         let leading = dock.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 10)
         leading.priority = .defaultHigh
@@ -203,6 +208,7 @@ private extension TorrentListViewController {
             dock.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 10),
             dock.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             dock.widthAnchor.constraint(lessThanOrEqualToConstant: 560),
+            dock.heightAnchor.constraint(equalToConstant: DownloadsDockView.height),
             dockBottom
         ])
         dockHost.didMove(toParent: self)
@@ -214,6 +220,9 @@ private extension TorrentListViewController {
         let empty: UIView = emptyHost.view
         empty.backgroundColor = .clear
         empty.translatesAutoresizingMaskIntoConstraints = false
+        // It scrolls, so it takes whatever height is left between the title and the dock.
+        empty.setContentHuggingPriority(.fittingSizeLevel, for: .vertical)
+        empty.setContentCompressionResistancePriority(.fittingSizeLevel, for: .vertical)
         empty.isHidden = true
         view.insertSubview(empty, aboveSubview: collectionView)
         NSLayoutConstraint.activate([
@@ -347,7 +356,7 @@ private extension TorrentListViewController {
     /// The last rows scroll clear of the dock. The list already insets by the safe area, so only the
     /// rest (which can be less than nothing) is added.
     func updateContentInsets() {
-        let dockTop = view.bounds.height + dockBottom.constant - dockHost.view.bounds.height
+        let dockTop = view.bounds.height + dockBottom.constant - DownloadsDockView.height
         let bottom: CGFloat = isEditing ? 0 : view.bounds.height - dockTop + 14 - view.safeAreaInsets.bottom
         guard collectionView.contentInset.bottom != bottom else { return }
         collectionView.contentInset.bottom = bottom

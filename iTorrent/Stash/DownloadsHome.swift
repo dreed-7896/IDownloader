@@ -335,6 +335,9 @@ struct DownloadsDockView: View {
     var onBrowser: () -> Void
     var onNew: () -> Void
 
+    /// The dock's height: its 50pt buttons and 7pt of padding around them.
+    static let height: CGFloat = 64
+
     var body: some View {
         HStack(spacing: 8) {
             Button(action: onFiles) {
@@ -400,6 +403,7 @@ struct DownloadsDockView: View {
             .accessibilityLabel("New download")
         }
         .padding(7)
+        .frame(height: Self.height)
         .background(RoundedRectangle(cornerRadius: 32, style: .continuous).fill(Color.sS1))
         .overlay(RoundedRectangle(cornerRadius: 32, style: .continuous).strokeBorder(Color.sBorder, lineWidth: 1))
         .shadow(color: Color(uiColor: SColor.shadow), radius: 18, y: 6)

@@ -24,6 +24,12 @@ extension SceneDelegate {
                 links.forEach { processURL($0, page: page) }
                 return
             }
+            // The downloads Live Activity: open Downloads.
+            if ["stash", "pulled", "idownloader"].contains(url.scheme?.lowercased() ?? ""),
+               url.absoluteString.lowercased().hasSuffix(":downloads") {
+                showFileDownloads()
+                return
+            }
             let filePrefix = url.absoluteString.hasPrefix("IDownloader:hash:file-") ? "IDownloader:hash:file-" : "Pulled:hash:file-"
             if url.absoluteString.hasPrefix(filePrefix),
                let id = UUID(uuidString: String(url.absoluteString.dropFirst(filePrefix.count))) {

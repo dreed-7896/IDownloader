@@ -4,49 +4,43 @@
 //
 //  Created by Даниил Виноградов on 06.04.2024.
 //
+//  One Live Activity for everything that's downloading: how many (or the name, when there is
+//  just one), overall progress, the combined speed and the time left. The Dynamic Island shows
+//  the progress ring and the speed. It ends when nothing is downloading.
+//
 
 #if canImport(ActivityKit)
 @preconcurrency import ActivityKit
 #endif
 
 import Combine
-import LibTorrent
+import Foundation
 import MvvmFoundation
 import UIKit
 
 actor LiveActivityService {
+    /// The combined activity's identifier (the attributes' `hash`).
+    static let combinedID = "downloads"
+
     init() {
+#if canImport(ActivityKit)
         disposeBag.bind {
-#if canImport(ActivityKit)
-            TorrentService.shared.updateNotifier
-                .sink { [unowned self] updateModel in
-                    Task { await updateLiveActivity(with: updateModel) }
+            DownloadActivity.shared.$summary
+                .removeDuplicates()
+                .sink { [unowned self] summary in
+                    Task { await self.show(summary) }
                 }
-            FileDownloadService.shared.updates
-                .sink { [unowned self] download in
-                    Task { await updateFileLiveActivity(download) }
-                }
-            NotificationCenter.default.publisher(for: .init("fileDownloadsBecameActive"))
-                .sink { [unowned self] _ in
-                    Task { @MainActor in
-                        for download in FileDownloadService.shared.downloads {
-                            await self.updateFileLiveActivity(download)
-                        }
-                    }
-                }
-#endif
-        }
-#if canImport(ActivityKit)
-        for download in FileDownloadService.shared.downloads {
-            Task { await updateFileLiveActivity(download) }
         }
 #endif
     }
 
-    private static let throttleDuration: Int = 5
-    private var throttleMap: [String: Date] = [:]
+    /// Updates closer together than this are skipped (the next one carries the latest numbers).
+    private static let minimumInterval: TimeInterval = 2
+    private var pending: DownloadActivity.Summary?
+    private var isApplying = false
+    private var lastUpdate: Date?
+    private var lastCount = 0
     private let disposeBag = DisposeBag()
-    @Injected private var torrentService: TorrentService
 }
 
 extension LiveActivityService {
@@ -69,165 +63,77 @@ extension LiveActivityService {
 
 #if canImport(ActivityKit)
 private extension LiveActivityService {
-    func updateFileLiveActivity(_ download: FileDownload) async {
-        guard #available(iOS 16.1, *), ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let existing = Activity<ProgressWidgetAttributes>.activities.first { $0.attributes.hash == download.activityID }
-        guard download.isActive else {
-            if let existing { await end(existing) }
+    /// Applies the latest summary; summaries that arrive meanwhile replace each other.
+    func show(_ summary: DownloadActivity.Summary) async {
+        pending = summary
+        guard !isApplying else { return }
+        isApplying = true
+        while let next = pending {
+            pending = nil
+            await apply(next)
+        }
+        isApplying = false
+    }
+
+    func apply(_ summary: DownloadActivity.Summary) async {
+        guard #available(iOS 16.2, *), ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+
+        // One activity per download, from earlier versions.
+        for activity in Activity<ProgressWidgetAttributes>.activities where activity.attributes.hash != Self.combinedID {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+
+        let current = Activity<ProgressWidgetAttributes>.activities.first { $0.attributes.hash == Self.combinedID }
+        guard summary.count > 0 else {
+            if let current { await current.end(nil, dismissalPolicy: .immediate) }
+            lastUpdate = nil
+            lastCount = 0
             return
         }
-        let color = PreferencesStorage.shared.tintColor
-        let data = try? NSKeyedArchiver.archivedData(withRootObject: color, requiringSecureCoding: true)
-        let state = ProgressWidgetAttributes.ContentState(name: download.name,
-            state: download.state == .preparing ? .downloadingMetadata : .downloading,
-            progress: download.progress, downSpeed: download.speed, upSpeed: 0,
-            timeRemainig: download.timeRemaining, timeStamp: .now, color: data)
-        if let existing {
-            await update(existing, with: state)
+
+        let state = Self.contentState(for: summary)
+        if let current {
+            // A download starting or finishing shows right away; speed and progress every few seconds.
+            if summary.count == lastCount, let lastUpdate, Date.now.timeIntervalSince(lastUpdate) < Self.minimumInterval { return }
+            await current.update(.init(state: state, staleDate: .now + 60, relevanceScore: 5))
         } else {
             do {
-                _ = try Activity<ProgressWidgetAttributes>.request(attributes: .init(hash: download.activityID), contentState: state, pushType: .none)
-                throttleMap[download.activityID] = .now
-            } catch { print("File Live Activity: \(error.localizedDescription)") }
-        }
-    }
-
-    func updateLiveActivity(with updateModel: TorrentService.TorrentUpdateModel) async {
-        if #available(iOS 16.1, *) {
-            guard ActivityAuthorizationInfo().areActivitiesEnabled
-            else { return }
-
-            for activity in Activity<ProgressWidgetAttributes>.activities {
-                if activity.attributes.hash == updateModel.oldSnapshot.infoHashes.best.hex {
-                    if let snapshot = updateModel.handle?.snapshot,
-                        snapshot.friendlyState.shouldShowLiveActivity
-                    {
-                        await update(activity, with: snapshot.toLiveActivityState)
-                        return
-                    } else {
-                        await end(activity)
-                        return
-                    }
-                }
-            }
-
-            if let snapshot = updateModel.handle?.snapshot,
-               snapshot.friendlyState.shouldShowLiveActivity
-            {
-                showLiveActivity(with: snapshot)
-            }
-        }
-    }
-
-    @available(iOS 16.1, *)
-    func update(_ activity: Activity<ProgressWidgetAttributes>, with state: ProgressWidgetAttributes.ContentState) async {
-//        if #available(iOS 16.2, *) {
-//            guard activity.content.state != state
-//            else { return }
-//        } else {
-//            guard activity.contentState != state
-//            else { return }
-//        }
-
-        if let date = throttleMap[activity.attributes.hash],
-            Int(Date.now.timeIntervalSince(date)) <= Self.throttleDuration
-        { return }
-
-        if #available(iOS 16.2, *) {
-            await activity.update(.init(state: state, staleDate: .now + 10, relevanceScore: state.state.relevanceScore))
-        } else {
-            await activity.update(using: state)
-        }
-
-        throttleMap[activity.attributes.hash] = .now
-    }
-
-    @available(iOS 16.1, *)
-    func end(_ activity: Activity<ProgressWidgetAttributes>) async {
-        await activity.end(dismissalPolicy: .immediate)
-        throttleMap[activity.attributes.hash] = nil
-    }
-
-    func showLiveActivity(with snapshot: TorrentHandle.Snapshot) {
-        if #available(iOS 16.1, *) {
-            let attributes = ProgressWidgetAttributes(hash: snapshot.infoHashes.best.hex)
-
-            do {
-                _ = try Activity<ProgressWidgetAttributes>.request(attributes: attributes, contentState: snapshot.toLiveActivityState, pushType: .none)
-                throttleMap[attributes.hash] = .now
+                _ = try Activity<ProgressWidgetAttributes>.request(attributes: .init(hash: Self.combinedID),
+                                                                   content: .init(state: state, staleDate: .now + 60, relevanceScore: 5),
+                                                                   pushType: nil)
             } catch {
-                print(error.localizedDescription)
+                // Only possible while the app is open; the next update tries again.
+                print("Live Activity: \(error.localizedDescription)")
+                return
             }
         }
+        lastUpdate = .now
+        lastCount = summary.count
     }
-}
 
-private extension ProgressWidgetAttributes.State {
-    var relevanceScore: Double {
-        switch self {
-        case .checkingFiles:
-            2
-        case .downloadingMetadata:
-            3
-        case .downloading:
-            5
-        case .finished:
-            0
-        case .seeding:
-            4
-        case .checkingResumeData:
-            1
-        case .paused:
-            0
-        case .storageError:
-            0
-        }
-    }
-}
-
-private extension TorrentHandle.Snapshot {
-    var toLiveActivityState: ProgressWidgetAttributes.ContentState {
+    static func contentState(for summary: DownloadActivity.Summary) -> ProgressWidgetAttributes.ContentState {
         let color = PreferencesStorage.shared.tintColor
         let data = try? NSKeyedArchiver.archivedData(withRootObject: color, requiringSecureCoding: true)
-
-        return .init(name: name,
-              state: friendlyState.toState,
-              progress: progress,
-              downSpeed: downloadRate,
-              upSpeed: uploadRate,
-              timeRemainig: timeRemains,
-              timeStamp: Date(), 
-              color: data)
-    }
-}
-
-private extension TorrentHandle.State {
-    var toState: ProgressWidgetAttributes.State {
-        switch self {
-        case .checkingFiles:
-            return .checkingFiles
-        case .downloadingMetadata:
-            return .downloadingMetadata
-        case .downloading:
-            return .downloading
-        case .finished:
-            return .finished
-        case .seeding:
-            return .seeding
-        case .checkingResumeData:
-            return .checkingResumeData
-        case .paused:
-            return .paused
-        case .storageError:
-            return .storageError
-        @unknown default:
-            fatalError("\(ProgressWidgetAttributes.State.self) has no such case \(self)")
-        }
+        let title = summary.name ?? "\(summary.count) downloads"
+        return .init(name: title,
+                     state: summary.progress == nil && summary.speed == 0 ? .downloadingMetadata : .downloading,
+                     progress: summary.progress ?? 0,
+                     downSpeed: summary.speed,
+                     upSpeed: 0,
+                     timeRemainig: summary.secondsLeft.map(timeLeft) ?? "",
+                     timeStamp: .now,
+                     color: data)
     }
 
-    var shouldShowLiveActivity: Bool {
-        let notShow: [Self] = [.finished, .paused, .storageError]
-        return !notShow.contains(self)
+    /// "5 min left", "2 hr left".
+    static func timeLeft(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "" }
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = seconds < 60 ? [.second] : seconds < 3600 ? [.minute] : [.hour, .minute]
+        formatter.unitsStyle = .short
+        formatter.maximumUnitCount = 1
+        guard let text = formatter.string(from: seconds) else { return "" }
+        return "\(text) left"
     }
 }
 #endif
