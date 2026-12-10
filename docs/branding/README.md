@@ -1,9 +1,9 @@
 # Drift app icon
 
-Master artwork: `icon.png` (1024 × 1024, opaque RGB), drawn by `make_icon.py` (Pillow):
-a mint (`#3DD6A3`) globe ring with a darker meridian and equator, and a white download arrow
-dropping through it, on near-black (`#0B0B0F`), matching the app's dark UI.
-The same artwork is used for the app icon and the source listing.
+Master artwork: `icon.png` (1024 × 1024, opaque RGB): a green card with a black download arrow
+in front of two cream cards, on black.
 
-Regenerate with `python3 make_icon.py` and copy `icon.png` to
-`iTorrent/Core/Assets/Assets.xcassets/AppIcons/AppIcon.appiconset/Drift.png`.
+It is used as is for the app icon
+(`iTorrent/Core/Assets/Assets.xcassets/AppIcons/AppIcon.appiconset/Drift.png`) and the source
+listing, and with rounded corners for the launch screen logo
+(`iTorrent/Core/Assets/Assets.xcassets/DownloaderLogo.imageset`, 256 pt at 1x, 2x and 3x).

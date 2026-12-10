@@ -123,8 +123,16 @@ class SceneDelegate: MvvmSceneDelegate {
 
     func sceneDidBecomeActive(_ scene: UIScene) {
         appLock?.didBecomeActive()
+        resetAlternateIcon()
         consumeSharedLinks()
         NotificationCenter.default.post(name: .init("fileDownloadsBecameActive"), object: nil)
+    }
+
+    /// Picking an accent color used to switch to a matching icon; the app has one icon now.
+    private func resetAlternateIcon() {
+        let application = UIApplication.shared
+        guard application.supportsAlternateIcons, application.alternateIconName != nil else { return }
+        application.setAlternateIconName(nil)
     }
 
     func sceneWillResignActive(_ scene: UIScene) {

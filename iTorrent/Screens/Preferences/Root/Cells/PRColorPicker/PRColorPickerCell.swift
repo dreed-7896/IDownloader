@@ -51,36 +51,8 @@ private extension PRColorPickerCell {
         for color in colors {
             let view = makeColorView(color)
             view.addAction(.init { _ in
+                // Only the accent changes: the app keeps its one icon.
                 PreferencesStorage.shared.tintColor = color
-
-                switch color {
-                case .accent:
-                    UIApplication.shared.setAlternateIconName(nil)
-                case .systemBlue:
-                    UIApplication.shared.setAlternateIconName("AppIcon-Blue")
-                case .systemIndigo:
-                    UIApplication.shared.setAlternateIconName("AppIcon-Indigo")
-                case .systemPurple:
-                    UIApplication.shared.setAlternateIconName("AppIcon-Purple")
-                case .systemPink:
-                    UIApplication.shared.setAlternateIconName("AppIcon-Pink")
-                case .systemRed:
-                    UIApplication.shared.setAlternateIconName("AppIcon-Red")
-                case .systemOrange:
-                    UIApplication.shared.setAlternateIconName(nil)
-                case .systemYellow:
-                    UIApplication.shared.setAlternateIconName("AppIcon-Yellow")
-                case .systemGreen:
-                    UIApplication.shared.setAlternateIconName("AppIcon-Green")
-                case .systemMint:
-                    UIApplication.shared.setAlternateIconName("AppIcon-Mint")
-                case .systemTeal:
-                    UIApplication.shared.setAlternateIconName("AppIcon-Teal")
-                case .systemCyan:
-                    UIApplication.shared.setAlternateIconName("AppIcon-Cyan")
-                default:
-                    break
-                }
             }, for: .touchUpInside)
             colorsStack.addArrangedSubview(view)
         }

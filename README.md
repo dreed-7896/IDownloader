@@ -24,7 +24,7 @@ Every successful build on `main` publishes a new IPA; the combined source picks 
 - Filter chips: All, Active, Done and Failed (Failed appears only when something failed), with counts
 - Each row has its thumbnail, status, size and speed, and a round pause/resume button with the progress around it; swipe to pause, resume or delete, long-press for a preview and more
 - Sort (name, date, size) and group by status from the sort button; Settings next to it; Select for batch start, pause, recheck and delete
-- A floating dock at the bottom: **Files**, **Browser** (showing the page the browser is on and how many tabs are open) and **+** to paste a web page, file or magnet link
+- A floating dock at the bottom: **Files**, **Add download** in the middle (paste a web page, file or magnet link) and **Browser** on the right (with the number of open tabs)
 - First run shows how to save a video, with Paste a link and Open browser
 
 ## Browser
