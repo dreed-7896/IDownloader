@@ -130,9 +130,10 @@ class TorrentListViewModel: BaseViewModel {
                     .filter { query.isEmpty || Self.searchFilter($0.title, by: query) }
                     .filter { searchPresented || category.contains($0.listState) }
                     .sorted(by: type, reverced: reversed)
-                if isGrouping {
+                if isGrouping, !torrents.isEmpty {
                     return makeGroupedSections(with: torrents, by: sortingArray)
                 } else {
+                    // Always one section, so the header (and its "nothing here" message) has a place to show.
                     return makeUngroupedSection(with: torrents)
                 }
             }.assign(to: &$sections)
