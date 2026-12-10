@@ -17,8 +17,8 @@ final class DownloadsHomeState: ObservableObject {
     @Published var counts: [DownloadsCategory: Int] = [:]
     /// The selected chip has nothing to show (the list itself is empty).
     @Published var isCategoryEmpty = false
-    /// Under "Browser" on the dock: the page the browser is on, or what the browser is for.
-    @Published var browserSubtitle = "Find videos to save"
+    /// Under "Browser" on the dock: the site the browser is on (nothing on the start page).
+    @Published var browserSubtitle: String?
     @Published var tabCount = 1
     /// The list rows' side margin, so the header lines up with them.
     @Published var horizontalInset: CGFloat = 16
@@ -355,9 +355,11 @@ struct DownloadsDockView: View {
                         Text("Browser")
                             .font(.sInter(15, .semibold))
                             .foregroundStyle(Color.sText)
-                        Text(state.browserSubtitle)
-                            .font(.sInter(12))
-                            .foregroundStyle(Color.sText3)
+                        if let subtitle = state.browserSubtitle {
+                            Text(subtitle)
+                                .font(.sInter(12))
+                                .foregroundStyle(Color.sText3)
+                        }
                     }
                     .lineLimit(1)
                     Spacer(minLength: 4)
@@ -384,7 +386,7 @@ struct DownloadsDockView: View {
             .buttonStyle(DriftPressStyle())
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Browser")
-            .accessibilityValue(state.browserSubtitle)
+            .accessibilityValue(state.browserSubtitle ?? "")
             .accessibilityHint("Opens the browser")
 
             Button(action: onNew) {
@@ -402,6 +404,7 @@ struct DownloadsDockView: View {
         .overlay(RoundedRectangle(cornerRadius: 32, style: .continuous).strokeBorder(Color.sBorder, lineWidth: 1))
         .shadow(color: Color(uiColor: SColor.shadow), radius: 18, y: 6)
         .frame(maxWidth: 560)
+        .ignoresSafeArea()
     }
 }
 

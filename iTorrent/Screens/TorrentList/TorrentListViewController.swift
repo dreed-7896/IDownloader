@@ -49,7 +49,11 @@ class TorrentListViewController<VM: TorrentListViewModel>: BaseViewController<VM
         }, onNew: { [weak self] in
             self?.newDownload()
         })
-        return UIHostingController(rootView: dock)
+        let host = UIHostingController(rootView: dock)
+        // The dock is placed from the window's inset (updateDockBottom). Left to itself, the hosting
+        // view pads its content by any safe area it overlaps and grows taller, leaving a gap below.
+        if #available(iOS 16.4, *) { host.safeAreaRegions = [] }
+        return host
     }()
 
     private lazy var emptyHost: UIHostingController<DownloadsEmptyView> = {
@@ -89,6 +93,12 @@ class TorrentListViewController<VM: TorrentListViewModel>: BaseViewController<VM
         navigationController?.navigationBar.prefersLargeTitles = true
         smoothlyDeselectRows(in: collectionView)
         updateBrowserSummary()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        updateDockBottom()
+        updateContentInsets()
     }
 
     override func setEditing(_ editing: Bool, animated: Bool) {
@@ -306,7 +316,7 @@ private extension TorrentListViewController {
             if host.hasPrefix("www.") { host.removeFirst(4) }
             homeState.browserSubtitle = tab.isPrivate ? "Private · \(host)" : host
         } else {
-            homeState.browserSubtitle = "Find videos to save"
+            homeState.browserSubtitle = nil
         }
     }
 
@@ -326,17 +336,19 @@ private extension TorrentListViewController {
         updateContentInsets()
     }
 
-    /// The dock floats just above the home indicator (and above an ad, when there is one).
+    /// The dock floats just above the home indicator (and above an ad, when there is one). It goes by
+    /// the window's inset, which is the device's own: this screen's can also count bars and the ad.
     func updateDockBottom() {
-        let deviceBottom = max(0, view.safeAreaInsets.bottom - additionalSafeAreaInsets.bottom)
-        let constant = -(additionalSafeAreaInsets.bottom + DockMetrics.bottomGap(deviceSafeBottom: deviceBottom))
+        let deviceBottom = view.window?.safeAreaInsets.bottom ?? max(0, view.safeAreaInsets.bottom - additionalSafeAreaInsets.bottom)
+        let constant = -(adView.frame.height + DockMetrics.bottomGap(deviceSafeBottom: deviceBottom))
         if dockBottom.constant != constant { dockBottom.constant = constant }
     }
 
-    /// The last rows scroll clear of the dock.
+    /// The last rows scroll clear of the dock. The list already insets by the safe area, so only the
+    /// rest (which can be less than nothing) is added.
     func updateContentInsets() {
         let dockTop = view.bounds.height + dockBottom.constant - dockHost.view.bounds.height
-        let bottom: CGFloat = isEditing ? 0 : max(0, view.bounds.height - view.safeAreaInsets.bottom - dockTop) + 14
+        let bottom: CGFloat = isEditing ? 0 : view.bounds.height - dockTop + 14 - view.safeAreaInsets.bottom
         guard collectionView.contentInset.bottom != bottom else { return }
         collectionView.contentInset.bottom = bottom
         collectionView.verticalScrollIndicatorInsets.bottom = bottom
