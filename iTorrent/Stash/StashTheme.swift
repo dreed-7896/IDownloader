@@ -307,37 +307,6 @@ enum StashTheme {
         }
     }
 
-    /// A round back button with a chevron, drawn for light and dark so it follows the theme.
-    private static func backSquareImage() -> UIImage {
-        let asset = UIImageAsset()
-        let light = UITraitCollection(userInterfaceStyle: .light)
-        let dark = UITraitCollection(userInterfaceStyle: .dark)
-        asset.register(backImage(for: light).withRenderingMode(.alwaysOriginal), with: light)
-        asset.register(backImage(for: dark).withRenderingMode(.alwaysOriginal), with: dark)
-        return asset.image(with: UITraitCollection.current)
-    }
-
-    private static func backImage(for traits: UITraitCollection) -> UIImage {
-        let side: CGFloat = 36
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 3
-        return UIGraphicsImageRenderer(size: CGSize(width: side + 6, height: side), format: format).image { _ in
-            let rect = CGRect(x: 0, y: 0, width: side, height: side)
-            SColor.s2.resolvedColor(with: traits).setFill()
-            UIBezierPath(ovalIn: rect).fill()
-            SColor.border.resolvedColor(with: traits).setStroke()
-            let border = UIBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
-            border.lineWidth = 1
-            border.stroke()
-            if let chevron = (Icon.back.image(20) ?? UIImage(systemName: "chevron.left"))?
-                .withTintColor(SColor.text.resolvedColor(with: traits), renderingMode: .alwaysOriginal) {
-                let size = chevron.size
-                chevron.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2,
-                                        width: size.width, height: size.height))
-            }
-        }
-    }
-
     /// Re-applies accent-colored appearance after the user changes the tint.
     static func applyAccent(_ color: UIColor) {
         UISwitch.appearance().onTintColor = color
@@ -360,8 +329,8 @@ enum StashTheme {
             bar.buttonAppearance = button
             bar.doneButtonAppearance = button
         }
-        let backImage = backSquareImage()
-        bar.setBackIndicatorImage(backImage, transitionMaskImage: backImage)
+        // Pushed screens show a round back button (see RoundBackBarButtonItem); where the system one
+        // still appears, it's a plain chevron without a title.
         let back = UIBarButtonItemAppearance()
         back.normal.titleTextAttributes = [.foregroundColor: UIColor.clear, .font: UIFont.systemFont(ofSize: 1)]
         back.highlighted.titleTextAttributes = back.normal.titleTextAttributes

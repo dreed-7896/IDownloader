@@ -47,6 +47,7 @@ final class BrowserViewController: UIViewController {
     private let cancelButton = UIButton(type: .system)
     private let buttonRow = UIStackView()
     private let backButton = UIButton(type: .system)
+    private lazy var dockBottom: NSLayoutConstraint = self.dock.bottomAnchor.constraint(equalTo: self.view.bottomAnchor, constant: -20)
     private let forwardButton = UIButton(type: .system)
     private let menuButton = UIButton(type: .system)
     private let downloadsButton = UIButton(type: .system)
@@ -152,6 +153,11 @@ final class BrowserViewController: UIViewController {
         addressBox.layer.borderColor = isEditingAddress ? view.tintColor.cgColor : UIColor.clear.cgColor
         updateStatusBackdrop()
         updateTabsButton(count: session.tabs.count)
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        dockBottom.constant = -DockMetrics.bottomGap(deviceSafeBottom: view.safeAreaInsets.bottom)
     }
 
     override func viewDidLayoutSubviews() {
@@ -320,11 +326,14 @@ final class BrowserViewController: UIViewController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         dock.addSubview(stack)
 
-        let bottom = dock.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -6)
+        // Just above the home indicator, and 6pt above the keyboard while it's up.
+        if #available(iOS 17, *) { view.keyboardLayoutGuide.usesBottomSafeArea = false }
+        dockBottom.priority = .defaultHigh
         NSLayoutConstraint.activate([
             dock.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 10),
             dock.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -10),
-            bottom,
+            dockBottom,
+            dock.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -6),
 
             stack.topAnchor.constraint(equalTo: dock.topAnchor),
             stack.leadingAnchor.constraint(equalTo: dock.leadingAnchor),
@@ -852,7 +861,11 @@ final class BrowserViewController: UIViewController {
         addressField.resignFirstResponder()
         let present = { [weak self] in
             guard let self else { return }
-            let view = TabsView(session: self.session, onDone: { [weak self] in self?.dismiss(animated: true) })
+            let view = TabsView(session: self.session, onDone: { [weak self] in
+                // Only close the switcher: with nothing presented, dismiss would close the browser.
+                guard let self, self.presentedViewController != nil else { return }
+                self.dismiss(animated: true)
+            })
             let host = UIHostingController(rootView: view)
             host.view.backgroundColor = SColor.bg
             host.modalPresentationStyle = .fullScreen

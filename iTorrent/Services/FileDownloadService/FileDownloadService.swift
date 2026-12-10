@@ -590,7 +590,9 @@ final class FileDownloadService: NSObject, ObservableObject, URLSessionDownloadD
                     self.downloads[index].receivedBytes = size
                     try? FileManager.default.removeItem(at: self.directory(id))
                     self.publish(id)
-                    if PreferencesStorage.shared.isDownloadNotificationsEnabled {
+                    // Only while the app is in the background. Downloads that finished while it was closed are
+                    // handed over when it opens again; the list already shows those.
+                    if PreferencesStorage.shared.isDownloadNotificationsEnabled, UIApplication.shared.applicationState == .background {
                         let content = UNMutableNotificationContent()
                         content.title = "Download complete"
                         content.body = item.name

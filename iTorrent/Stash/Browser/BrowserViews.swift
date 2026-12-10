@@ -281,23 +281,25 @@ private struct TabCard: View {
                 .frame(height: 34)
                 .background(selected ? Color.sS3 : Color.sS2)
 
-                ZStack {
-                    Color.sS1
-                    if let snapshot = tab.snapshot, !tab.isHome {
-                        Image(uiImage: snapshot).resizable().scaledToFill()
-                    } else {
-                        VStack(spacing: 8) {
-                            (tab.url == nil || tab.isHome ? Icon.sparkles : Icon.globe).view(26)
-                                .foregroundStyle(Color.sText3)
-                            Text(tab.isHome || tab.url == nil ? "Start page" : tab.url?.host ?? "Start page")
-                                .font(.sInter(12, .medium)).foregroundStyle(Color.sText3).lineLimit(1)
+                // The preview has a fixed shape; a tall page snapshot shows its top and is cut off below.
+                Color.sS1
+                    .aspectRatio(1.1, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .overlay(alignment: .top) {
+                        if let snapshot = tab.snapshot, !tab.isHome {
+                            Image(uiImage: snapshot).resizable().scaledToFill()
+                        } else {
+                            VStack(spacing: 8) {
+                                (tab.url == nil || tab.isHome ? Icon.sparkles : Icon.globe).view(26)
+                                    .foregroundStyle(Color.sText3)
+                                Text(tab.isHome || tab.url == nil ? "Start page" : tab.url?.host ?? "Start page")
+                                    .font(.sInter(12, .medium)).foregroundStyle(Color.sText3).lineLimit(1)
+                            }
+                            .padding(8)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-                        .padding(8)
                     }
-                }
-                .aspectRatio(1.3, contentMode: .fit)
-                .frame(maxWidth: .infinity, alignment: .top)
-                .clipped()
+                    .clipped()
             }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(

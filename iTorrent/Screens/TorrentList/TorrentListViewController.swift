@@ -16,25 +16,6 @@ import MvvmFoundation
 import SwiftUI
 import UIKit
 
-class TLSearchController: UISearchController {
-    let isActivePublisher = PassthroughRelay<Bool>()
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        isActivePublisher.send(true)
-    }
-
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        isActivePublisher.send(false)
-        transitionCoordinator?.animate(alongsideTransition: { _ in }, completion: { [self] ctx in
-            if ctx.isCancelled {
-                isActivePublisher.send(true)
-            }
-        })
-    }
-}
-
 /// The element kind of the header above the downloads list.
 private let downloadsHeaderKind = "drift.downloads.header"
 
@@ -56,10 +37,10 @@ class TorrentListViewController<VM: TorrentListViewModel>: BaseViewController<VM
     private let rehashButton = UIBarButtonItem()
     private let deleteButton = UIBarButtonItem()
 
-    private let searchController = TLSearchController(searchResultsController: nil)
     private let homeState = DownloadsHomeState()
     private var cancellables = Set<AnyCancellable>()
 
+    private lazy var dockBottom: NSLayoutConstraint = self.dockHost.view.bottomAnchor.constraint(equalTo: self.view.bottomAnchor)
     private lazy var dockHost: UIHostingController<DownloadsDockView> = {
         let dock = DownloadsDockView(state: self.homeState, onFiles: { [weak self] in
             self?.openFiles()
@@ -95,7 +76,6 @@ class TorrentListViewController<VM: TorrentListViewModel>: BaseViewController<VM
         }
 
         setupBarItems()
-        setupSearch()
         installHeader()
         setupDock()
         setupEmptyState()
@@ -130,6 +110,7 @@ class TorrentListViewController<VM: TorrentListViewModel>: BaseViewController<VM
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         additionalSafeAreaInsets.bottom = adView.frame.height
+        updateDockBottom()
         updateContentInsets()
 
         if #available(iOS 26, *),
@@ -169,16 +150,6 @@ private extension TorrentListViewController {
         toolbarItems = []
     }
 
-    /// Pull down to search; while searching, every download is searched whatever chip is selected.
-    func setupSearch() {
-        searchController.obscuresBackgroundDuringPresentation = false
-        searchController.searchBar.placeholder = "Search downloads"
-        searchController.searchBar.autocapitalizationType = .none
-        navigationItem.searchController = searchController
-        navigationItem.hidesSearchBarWhenScrolling = true
-        definesPresentationContext = true
-    }
-
     /// The header (activity card and filter chips) scrolls with the list, above its first row.
     func installHeader() {
         let state = homeState
@@ -216,12 +187,13 @@ private extension TorrentListViewController {
         view.addSubview(dock)
         let leading = dock.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 10)
         leading.priority = .defaultHigh
+        updateDockBottom()
         NSLayoutConstraint.activate([
             leading,
             dock.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 10),
             dock.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             dock.widthAnchor.constraint(lessThanOrEqualToConstant: 560),
-            dock.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6)
+            dockBottom
         ])
         dockHost.didMove(toParent: self)
     }
@@ -354,9 +326,17 @@ private extension TorrentListViewController {
         updateContentInsets()
     }
 
+    /// The dock floats just above the home indicator (and above an ad, when there is one).
+    func updateDockBottom() {
+        let deviceBottom = max(0, view.safeAreaInsets.bottom - additionalSafeAreaInsets.bottom)
+        let constant = -(additionalSafeAreaInsets.bottom + DockMetrics.bottomGap(deviceSafeBottom: deviceBottom))
+        if dockBottom.constant != constant { dockBottom.constant = constant }
+    }
+
     /// The last rows scroll clear of the dock.
     func updateContentInsets() {
-        let bottom: CGFloat = isEditing ? 0 : dockHost.view.bounds.height + 6 + 14
+        let dockTop = view.bounds.height + dockBottom.constant - dockHost.view.bounds.height
+        let bottom: CGFloat = isEditing ? 0 : max(0, view.bounds.height - view.safeAreaInsets.bottom - dockTop) + 14
         guard collectionView.contentInset.bottom != bottom else { return }
         collectionView.contentInset.bottom = bottom
         collectionView.verticalScrollIndicatorInsets.bottom = bottom
@@ -402,21 +382,6 @@ private extension TorrentListViewController {
                 homeState.category = category
             }
 
-            NotificationCenter.default.publisher(for: UITextField.textDidChangeNotification, object: searchController.searchBar.searchTextField)
-                .uiSink { [unowned self] _ in
-                    viewModel.searchQuery = searchController.searchBar.text ?? ""
-                }
-
-            searchController.isActivePublisher.removeDuplicates().uiSink { [unowned self] isActive in
-                viewModel.searchPresented = isActive
-                homeState.isSearching = isActive
-                if !isActive { viewModel.searchQuery = "" }
-            }
-
-            viewModel.$searchQuery.uiSink { [unowned self] query in
-                homeState.searchQuery = query
-            }
-
             viewModel.$categoryCounts.uiSink { [unowned self] counts in
                 homeState.counts = counts
             }
@@ -452,8 +417,7 @@ private extension TorrentListViewController {
         let failedChip = homeState.$counts.map { ($0[.failed] ?? 0) > 0 }
         let hasDownloads = homeState.$counts.map { ($0[.all] ?? 0) > 0 }
         Publishers.CombineLatest4(DownloadActivity.shared.$activeCount.map { $0 > 0 }, homeState.$isCategoryEmpty, hasDownloads, failedChip)
-            .combineLatest(homeState.$isSearching)
-            .map { shape, searching in "\(shape.0)\(shape.1)\(shape.2)\(shape.3)\(searching)" }
+            .map { "\($0.0)\($0.1)\($0.2)\($0.3)" }
             .removeDuplicates()
             .dropFirst()
             .receive(on: DispatchQueue.main)

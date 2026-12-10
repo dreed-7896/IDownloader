@@ -22,9 +22,6 @@ final class DownloadsHomeState: ObservableObject {
     @Published var tabCount = 1
     /// The list rows' side margin, so the header lines up with them.
     @Published var horizontalInset: CGFloat = 16
-    /// The search field is open: the header shows only the "no results" message when needed.
-    @Published var isSearching = false
-    @Published var searchQuery = ""
 
     var onSelectCategory: (DownloadsCategory) -> Void = { _ in }
 
@@ -39,7 +36,7 @@ struct DownloadsHeaderView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if activity.activeCount > 0, !state.isSearching {
+            if activity.activeCount > 0 {
                 Button { state.onSelectCategory(.active) } label: {
                     ActivityCard(count: activity.activeCount, speed: activity.speed, progress: activity.progress)
                 }
@@ -47,7 +44,7 @@ struct DownloadsHeaderView: View {
                 .padding(.horizontal, state.horizontalInset)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
-            if state.count(.all) > 0, !state.isSearching {
+            if state.count(.all) > 0 {
                 chips
             }
             if state.isCategoryEmpty {
@@ -59,7 +56,6 @@ struct DownloadsHeaderView: View {
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(.easeOut(duration: 0.25), value: activity.activeCount > 0)
-        .animation(.easeOut(duration: 0.2), value: state.isSearching)
     }
 
     private var visibleCategories: [DownloadsCategory] {
@@ -94,14 +90,11 @@ struct DownloadsHeaderView: View {
     }
 
     private var emptyCategory: some View {
-        let query = state.searchQuery.trimmingCharacters(in: .whitespaces)
-        let copy = query.isEmpty
-            ? Self.emptyCopy(for: state.category)
-            : (icon: Icon.search, title: "No results", detail: "Nothing in your downloads matches “\(query)”.")
+        let copy = Self.emptyCopy(for: state.category)
         let icon = copy.icon
         let title = copy.title
         let detail = copy.detail
-        let showsAll = query.isEmpty && state.category != .all
+        let showsAll = state.category != .all
         return VStack(spacing: 10) {
             icon.view(30)
                 .foregroundStyle(Color.sText3)
@@ -409,5 +402,13 @@ struct DownloadsDockView: View {
         .overlay(RoundedRectangle(cornerRadius: 32, style: .continuous).strokeBorder(Color.sBorder, lineWidth: 1))
         .shadow(color: Color(uiColor: SColor.shadow), radius: 18, y: 6)
         .frame(maxWidth: 560)
+    }
+}
+
+/// How far a floating dock sits above the bottom edge: just over the home indicator, or a small
+/// margin on screens without one.
+enum DockMetrics {
+    static func bottomGap(deviceSafeBottom: CGFloat) -> CGFloat {
+        deviceSafeBottom > 0 ? max(8, deviceSafeBottom - 14) : 8
     }
 }

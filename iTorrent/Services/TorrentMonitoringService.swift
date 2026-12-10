@@ -35,9 +35,11 @@ private extension TorrentMonitoringService {
     }
 
     func checkDoneNotification(with model: TorrentService.TorrentUpdateModel) {
+        // Only a real finish: the torrent was downloading a moment ago. A torrent that loads at launch
+        // (or after checking its files) already complete goes from an empty or checking snapshot
+        // straight to done, which isn't news.
         guard let handle = model.handle,
-              PreferencesStorage.shared.isDownloadNotificationsEnabled,
-              model.oldSnapshot.state != .checkingFiles,
+              model.oldSnapshot.state == .downloading,
               model.oldSnapshot.friendlyState != .paused,
               model.oldSnapshot.progressWanted < 1,
               handle.snapshot.progressWanted >= 1
@@ -46,6 +48,8 @@ private extension TorrentMonitoringService {
         if PreferencesStorage.shared.stopSeedingOnFinish {
             handle.pauseDownload()
         }
+
+        guard PreferencesStorage.shared.isDownloadNotificationsEnabled else { return }
 
         let content = UNMutableNotificationContent()
 
