@@ -95,9 +95,11 @@ brew install boost
 open iTorrent.xcworkspace
 ```
 
+All work is committed and pushed directly to `main`; no other branches are created (see `CLAUDE.md`).
+
 Use Xcode 26.6 and the `iTorrent` scheme. The inherited workspace and target names are retained as internal build identifiers. The installed app is named `Drift` (formerly Stash) (the built product is still `Pulled.app`). Its existing bundle identity (`com.dreed7896.IDownloader`), App Group, and background session identifiers are retained so updates preserve downloads, settings, sharing, and Live Activities. The repository and source URL stay stable.
 
-The **Build and publish Stash** workflow (the IPA is still named `Stash.ipa`) builds each push to `main` and `claude/**` branches; only `main` publishes. Each build gets its own version (`1.0.<run number>`) and permanent release download URL. The source metadata reads the version, bundle identifier, minimum iOS version, and size from the actual packaged IPA.
+The **Build and publish Stash** workflow (the IPA is still named `Stash.ipa`) builds each push to `main` and publishes it. Each build gets its own version (`1.0.<run number>`) and permanent release download URL. The source metadata reads the version, bundle identifier, minimum iOS version, and size from the actual packaged IPA.
 
 ## Credits and license
 
