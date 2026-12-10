@@ -146,8 +146,8 @@ struct AddDownloadSheet: View {
 }
 
 extension UIViewController {
-    /// Presents the + sheet and starts the download it returns.
-    func presentAddDownloadSheet() {
+    /// Presents the + sheet and starts the download it returns. `onAdded` runs once a download starts.
+    func presentAddDownloadSheet(onAdded: (() -> Void)? = nil) {
         let clipboard = UIPasteboard.general.hasStrings
             ? UIPasteboard.general.string.flatMap { SharedDownloadInbox.link(in: $0) }?.absoluteString ?? ""
             : ""
@@ -162,7 +162,9 @@ extension UIViewController {
             } else {
                 Task { @MainActor in _ = await FileDownloadService.shared.add(SharedLink(url: url)) }
             }
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
             host?.dismiss(animated: true)
+            onAdded?()
             return nil
         }, onClose: {
             host?.dismiss(animated: true)

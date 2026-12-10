@@ -2,8 +2,9 @@
 //  BrowserViewController.swift
 //  Drift
 //
-//  The whole app around the page: web content above one bottom dock. The dock holds the
-//  address field (with the ad-block shield) and Back, Forward/Home, Menu, Downloads and Tabs.
+//  The browser layer over Downloads: web content above one bottom dock. The dock holds the
+//  address field (with the ad-block shield) and Back, Forward/Home, Menu, Downloads (back to
+//  the Downloads screen) and Tabs.
 //  It tucks away while scrolling down and rides on top of the keyboard while typing.
 //  A floating button appears when the page has a video to save.
 //
@@ -94,10 +95,10 @@ final class BrowserViewController: UIViewController {
         store.$darkPages.dropFirst().removeDuplicates()
             .sink { [weak self] enabled in self?.applyDarkPages(enabled) }
             .store(in: &subscriptions)
-        AppRootController.current?.$downloadSpeed.receive(on: DispatchQueue.main)
+        DownloadActivity.shared.$speed.receive(on: DispatchQueue.main)
             .sink { [weak self] speed in self?.updateDownloadsBadge(speed) }
             .store(in: &subscriptions)
-        AppRootController.current?.$downloadProgress.receive(on: DispatchQueue.main)
+        DownloadActivity.shared.$progress.receive(on: DispatchQueue.main)
             .sink { [weak self] progress in self?.updateDownloadsRing(progress) }
             .store(in: &subscriptions)
 
@@ -106,6 +107,16 @@ final class BrowserViewController: UIViewController {
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { statusBarStyle }
+
+    /// VoiceOver's escape gesture goes back to Downloads (unless the address bar is being edited).
+    override func accessibilityPerformEscape() -> Bool {
+        if isEditingAddress {
+            addressField.resignFirstResponder()
+        } else {
+            AppRootController.current?.showDownloads()
+        }
+        return true
+    }
 
     /// Colors the area under the status bar from the page (theme-color meta tag, else its background),
     /// and the area around the dock from the page's background, so the page runs edge to edge.
@@ -270,6 +281,7 @@ final class BrowserViewController: UIViewController {
         iconButton(forwardButton, .forward, label: "Forward")
         iconButton(menuButton, .menu, label: "Menu")
         iconButton(downloadsButton, .downloads, label: "Downloads")
+        downloadsButton.accessibilityHint = "Back to your downloads"
         backButton.addTarget(self, action: #selector(goBack), for: .touchUpInside)
         forwardButton.addTarget(self, action: #selector(goForwardOrHome), for: .touchUpInside)
         menuButton.addTarget(self, action: #selector(showMenu), for: .touchUpInside)
@@ -467,15 +479,7 @@ final class BrowserViewController: UIViewController {
 
     /// "850 KB/s", "1.2 MB/s", "12 MB/s".
     static func compactSpeed(_ bytesPerSecond: UInt64) -> String {
-        let units = ["B", "KB", "MB", "GB"]
-        var value = Double(bytesPerSecond)
-        var unit = 0
-        while value >= 1000, unit < units.count - 1 {
-            value /= 1024
-            unit += 1
-        }
-        let number = value < 10 && unit > 0 ? String(format: "%.1f", value) : String(Int(value.rounded()))
-        return "\(number) \(units[unit])/s"
+        DownloadActivity.compactSpeed(bytesPerSecond)
     }
 
     private func updateShield() {

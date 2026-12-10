@@ -1,6 +1,10 @@
 //
 //  TorrentListViewController.swift
-//  Pulled
+//  Drift
+//
+//  Downloads, the app's home screen: what's running now and filter chips above the list of
+//  downloads, and a floating dock at the bottom with Files, the Browser and New download.
+//  Select (Edit) swaps the dock for a toolbar with batch actions.
 //
 //  Created by Daniil Vinogradov on 29/10/2023.
 //
@@ -31,95 +35,204 @@ class TLSearchController: UISearchController {
     }
 }
 
+/// The element kind of the header above the downloads list.
+private let downloadsHeaderKind = "drift.downloads.header"
+
 class TorrentListViewController<VM: TorrentListViewModel>: BaseViewController<VM> {
     @IBOutlet private var collectionView: MvvmCollectionView!
     @IBOutlet private var adView: AdView!
 
-    private let addButton = UIBarButtonItem(title: %"common.add", image: .init(systemName: "plus"))
-    private let preferencesButton = UIBarButtonItem(title: %"preferences", image: .init(systemName: "gearshape.fill"))
-    private let filesButton = UIBarButtonItem(title: "Files", image: .init(systemName: "folder"))
-    private let sortButton = UIBarButtonItem(title: %"list.sort", image: .icSort)
-    private let rssButton = UIBarButtonItem()
+    private let sortButton = UIBarButtonItem(title: %"list.sort", image: Icon.sort.image(22))
+    private lazy var settingsButton: UIBarButtonItem = {
+        let item = UIBarButtonItem(image: Icon.settings.image(22), primaryAction: UIAction { [weak self] _ in
+            self?.viewModel.preferencesAction()
+        })
+        item.accessibilityLabel = %"preferences"
+        return item
+    }()
 
-    private let shareButton = UIBarButtonItem(title: %"common.share", image: .init(systemName: "square.and.arrow.up"))
     private let playButton = UIBarButtonItem()
     private let pauseButton = UIBarButtonItem()
     private let rehashButton = UIBarButtonItem()
     private let deleteButton = UIBarButtonItem()
 
-    private let tagsView = makeTagsView()
+    private let homeState = DownloadsHomeState()
+    private var cancellables = Set<AnyCancellable>()
 
-    /// Files and Settings side by side; the accent New button on the right.
-    private lazy var mainToolbarItems: [UIBarButtonItem] = [
-        StashBarItem.make(title: nil, systemImage: "folder", accessibilityLabel: "Files") { [weak self] in
-            self?.navigationController?.pushViewController(FileBrowserViewController(), animated: true)
-        },
-        StashBarItem.gap(),
-        StashBarItem.make(title: nil, systemImage: "gearshape", accessibilityLabel: %"preferences") { [weak self] in
-            self?.viewModel.preferencesAction()
-        },
-        .flexibleSpace(),
-        StashBarItem.make(title: "New", systemImage: "plus", prominent: true, accessibilityLabel: "New download") { [weak self] in
-            self?.presentAddDownloadSheet()
-        }
-    ]
+    private lazy var dockHost: UIHostingController<DownloadsDockView> = {
+        let dock = DownloadsDockView(state: self.homeState, onFiles: { [weak self] in
+            self?.openFiles()
+        }, onBrowser: { [weak self] in
+            self?.openBrowser()
+        }, onNew: { [weak self] in
+            self?.newDownload()
+        })
+        return UIHostingController(rootView: dock)
+    }()
 
-    private var getToolBarItems: [UIBarButtonItem] {
-        collectionView.isEditing ?
-            [
-                playButton,
-                fixedSpacing,
-                pauseButton,
-                fixedSpacing,
-                rehashButton,
-                .flexibleSpace(),
-                deleteButton
-            ].compactMap { $0 } :
-            mainToolbarItems
+    private lazy var emptyHost: UIHostingController<DownloadsEmptyView> = {
+        let empty = DownloadsEmptyView(onPaste: { [weak self] in
+            self?.newDownload()
+        }, onBrowse: { [weak self] in
+            self?.openBrowser()
+        })
+        return UIHostingController(rootView: empty)
+    }()
+
+    private var editingToolbarItems: [UIBarButtonItem] {
+        [playButton, fixedSpacing, pauseButton, fixedSpacing, rehashButton, .flexibleSpace(), deleteButton].compactMap { $0 }
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        setup()
-
-        addButton.primaryAction = UIAction(title: %"common.add", image: Icon.add.image(22)) { [unowned self] _ in
-            presentAddDownloadSheet()
+        title = viewModel.title
+        navigationItem.largeTitleDisplayMode = .always
+        collectionView.allowsMultipleSelectionDuringEditing = true
+        if #available(iOS 27.0, visionOS 27, *) {
+            collectionView.topEdgeEffect.style = .photos
         }
 
-        filesButton.primaryAction = UIAction(title: "Files", image: Icon.folder.image(22)) { [weak self] _ in
-            self?.navigationController?.pushViewController(FileBrowserViewController(), animated: true)
+        setupBarItems()
+        installHeader()
+        setupDock()
+        setupEmptyState()
+        setupContextMenu()
+        binding()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // A large "Downloads" title, like Apple's own apps. Every screen pushed from here opts out (.never).
+        navigationController?.navigationBar.prefersLargeTitles = true
+        smoothlyDeselectRows(in: collectionView)
+        updateBrowserSummary()
+    }
+
+    override func setEditing(_ editing: Bool, animated: Bool) {
+        super.setEditing(editing, animated: animated)
+        editButtonItem.title = editing ? "Done" : "Select"
+        collectionView.isEditing = editing
+        toolbarItems = editing ? editingToolbarItems : []
+        navigationController?.setToolbarHidden(!editing, animated: animated)
+        setDockHidden(editing, animated: animated)
+    }
+
+    override func viewLayoutMarginsDidChange() {
+        super.viewLayoutMarginsDidChange()
+        // Rows sit inside the safe area and inset their content by the margin beyond it.
+        let inset = max(16, view.layoutMargins.left - view.safeAreaInsets.left)
+        if homeState.horizontalInset != inset { homeState.horizontalInset = inset }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        additionalSafeAreaInsets.bottom = adView.frame.height
+        updateContentInsets()
+
+        if #available(iOS 26, *),
+           let splitViewController
+        {
+            if !splitViewController.isCollapsed {
+                view.backgroundColor = .clear
+            } else {
+                view.backgroundColor = .systemBackground
+            }
         }
+    }
+}
+
+// MARK: - Setup
+
+private extension TorrentListViewController {
+    func setupBarItems() {
+        editButtonItem.title = "Select"
+        navigationItem.leftBarButtonItem = editButtonItem
+        sortButton.accessibilityLabel = %"list.sort"
+        // The first item sits at the trailing edge.
+        navigationItem.rightBarButtonItems = [settingsButton, sortButton]
 
         playButton.primaryAction = .init(title: %"details.start", image: Icon.play.image(22), handler: { [unowned self] _ in
             viewModel.resumeAllSelected(at: collectionView.indexPathsForSelectedItems ?? [])
         })
-
         pauseButton.primaryAction = .init(title: %"details.pause", image: Icon.pause.image(22), handler: { [unowned self] _ in
             viewModel.pauseAllSelected(at: collectionView.indexPathsForSelectedItems ?? [])
         })
-
         rehashButton.primaryAction = .init(title: %"details.rehash", image: Icon.refresh.image(22), handler: { [unowned self] _ in
             viewModel.rehashAllSelected(at: collectionView.indexPathsForSelectedItems ?? [])
         })
-
         deleteButton.primaryAction = .init(title: %"common.delete", image: Icon.delete.image(22), handler: { [unowned self] _ in
             viewModel.deleteAllSelected(at: collectionView.indexPathsForSelectedItems ?? [])
         })
+        toolbarItems = []
+    }
 
-        Task {
-            disposeBag.bind {
-                viewModel.$sections.uiSink { [unowned self] sections in
-                    collectionView.sections.send(sections)
-                }
+    /// The header (activity card and filter chips) scrolls with the list, above its first row.
+    func installHeader() {
+        let state = homeState
+        let registration = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: downloadsHeaderKind) { cell, _, _ in
+            cell.contentConfiguration = UIHostingConfiguration { DownloadsHeaderView(state: state) }
+                .margins(.all, 0)
+            cell.backgroundConfiguration = .clear()
+        }
+        let dataSource = collectionView.diffDataSource!
+        let fallback = dataSource.supplementaryViewProvider
+        dataSource.supplementaryViewProvider = { collectionView, kind, indexPath in
+            if kind == downloadsHeaderKind {
+                return collectionView.dequeueConfiguredReusableSupplementary(using: registration, for: indexPath)
             }
+            return fallback?(collectionView, kind, indexPath)
         }
 
-        binding()
+        let header = NSCollectionLayoutBoundarySupplementaryItem(
+            layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(60)),
+            elementKind: downloadsHeaderKind,
+            alignment: .top
+        )
+        guard let layout = collectionView.mvvmCollectionViewLayout else { return }
+        let configuration = layout.configuration
+        configuration.boundarySupplementaryItems = [header]
+        layout.configuration = configuration
+    }
 
-        navigationItem.leadingItemGroups.append(.fixedGroup(items: [editButtonItem]))
-        toolbarItems = getToolBarItems
+    func setupDock() {
+        addChild(dockHost)
+        let dock: UIView = dockHost.view
+        dockHost.sizingOptions = .intrinsicContentSize
+        dock.backgroundColor = .clear
+        dock.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(dock)
+        let leading = dock.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 10)
+        leading.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            leading,
+            dock.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 10),
+            dock.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            dock.widthAnchor.constraint(lessThanOrEqualToConstant: 560),
+            dock.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6)
+        ])
+        dockHost.didMove(toParent: self)
+    }
 
+    /// The first-run screen, shown instead of the list while there are no downloads at all.
+    func setupEmptyState() {
+        addChild(emptyHost)
+        let empty: UIView = emptyHost.view
+        empty.backgroundColor = .clear
+        empty.translatesAutoresizingMaskIntoConstraints = false
+        empty.isHidden = true
+        view.insertSubview(empty, aboveSubview: collectionView)
+        NSLayoutConstraint.activate([
+            empty.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            empty.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            empty.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            empty.bottomAnchor.constraint(equalTo: dockHost.view.topAnchor, constant: -8)
+        ])
+        emptyHost.didMove(toParent: self)
+        view.bringSubviewToFront(dockHost.view)
+    }
+
+    func setupContextMenu() {
         collectionView.contextMenuConfigurationForItemsAt = { [unowned self] indexPaths, _ in
             let items = indexPaths.compactMap { viewModel.sections[$0.section].items[$0.item] as? TorrentListItemViewModel }
             guard !items.isEmpty else { return nil }
@@ -153,58 +266,6 @@ class TorrentListViewController<VM: TorrentListViewModel>: BaseViewController<VM
                 }
             }
         }
-
-        if #available(iOS 27.0, visionOS 27, *) {
-            collectionView.topEdgeEffect.style = .photos
-        }
-    }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        // A large "Downloads" title, like Apple's own apps. Every screen pushed from here opts out (.never).
-        navigationController?.navigationBar.prefersLargeTitles = true
-        smoothlyDeselectRows(in: collectionView)
-    }
-
-    override func viewLayoutMarginsDidChange() {
-        super.viewLayoutMarginsDidChange()
-
-        tagsView.contentInset.left = view.layoutMargins.left - tagsView.safeAreaInsets.left
-        tagsView.contentInset.right = view.layoutMargins.right - tagsView.safeAreaInsets.right
-    }
-
-    override func setEditing(_ editing: Bool, animated: Bool) {
-        super.setEditing(editing, animated: animated)
-        collectionView.isEditing = editing
-        toolbarItems = getToolBarItems
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        additionalSafeAreaInsets.bottom = adView.frame.height
-        tagsView.scrollToSelectedItem()
-
-        if #available(iOS 26, *),
-           let splitViewController
-        {
-            if !splitViewController.isCollapsed {
-                view.backgroundColor = .clear
-            } else {
-                view.backgroundColor = .systemBackground
-            }
-        }
-    }
-}
-
-private extension TorrentListViewController {
-    func setup() {
-        title = viewModel.title
-        navigationItem.largeTitleDisplayMode = .always
-        setupCollectionView()
-    }
-
-    func setupCollectionView() {
-        collectionView.allowsMultipleSelectionDuringEditing = true
     }
 
     func updateSortingMenu(with selected: ViewModel.Sort, reverced: Bool, isGrouped: Bool) {
@@ -228,35 +289,109 @@ private extension TorrentListViewController {
     }
 }
 
+// MARK: - Actions
+
+private extension TorrentListViewController {
+    func openBrowser() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        AppRootController.current?.showBrowser()
+    }
+
+    func openFiles() {
+        navigationController?.pushViewController(FileBrowserViewController(), animated: true)
+    }
+
+    func newDownload() {
+        presentAddDownloadSheet { [weak self] in
+            // Show the new download: every filter but "All" or "Active" would hide it.
+            guard let self, ![.all, .active].contains(self.viewModel.category) else { return }
+            self.viewModel.category = .all
+        }
+    }
+
+    func selectCategory(_ category: DownloadsCategory) {
+        guard viewModel.category != category else { return }
+        viewModel.category = category
+    }
+
+    /// The dock's Browser button names the page the browser is on.
+    func updateBrowserSummary() {
+        guard let session = AppRootController.current?.browser.session else { return }
+        homeState.tabCount = session.tabs.count
+        if let tab = session.selected, !tab.isHome, var host = tab.url?.host, !host.isEmpty {
+            if host.hasPrefix("www.") { host.removeFirst(4) }
+            homeState.browserSubtitle = tab.isPrivate ? "Private · \(host)" : host
+        } else {
+            homeState.browserSubtitle = "Find videos to save"
+        }
+    }
+
+    func setDockHidden(_ hidden: Bool, animated: Bool) {
+        let dock: UIView = dockHost.view
+        dock.isUserInteractionEnabled = !hidden
+        let changes = {
+            dock.alpha = hidden ? 0 : 1
+            dock.transform = hidden ? CGAffineTransform(translationX: 0, y: 40) : .identity
+        }
+        if animated {
+            UIView.animate(withDuration: 0.28, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0,
+                           options: [.beginFromCurrentState], animations: changes)
+        } else {
+            changes()
+        }
+        updateContentInsets()
+    }
+
+    /// The last rows scroll clear of the dock.
+    func updateContentInsets() {
+        let bottom: CGFloat = isEditing ? 0 : dockHost.view.bounds.height + 6 + 14
+        guard collectionView.contentInset.bottom != bottom else { return }
+        collectionView.contentInset.bottom = bottom
+        collectionView.verticalScrollIndicatorInsets.bottom = bottom
+    }
+
+    func setEmptyStateVisible(_ visible: Bool) {
+        let empty: UIView = emptyHost.view
+        editButtonItem.isEnabled = !visible
+        if visible, isEditing { setEditing(false, animated: true) }
+        guard empty.isHidden == visible else { return }
+        if visible {
+            empty.alpha = 0
+            empty.isHidden = false
+        }
+        UIView.animate(withDuration: 0.25, animations: {
+            empty.alpha = visible ? 1 : 0
+            self.collectionView.alpha = visible ? 0 : 1
+        }, completion: { _ in
+            if !visible, empty.alpha == 0 { empty.isHidden = true }
+        })
+    }
+}
+
 // MARK: - Binding
+
 private extension TorrentListViewController {
     func binding() {
+        homeState.onSelectCategory = { [weak self] category in
+            self?.selectCategory(category)
+        }
+
+        // Applied after the header has been installed and the collection view has laid out once.
+        Task {
+            disposeBag.bind {
+                viewModel.$sections.uiSink { [unowned self] sections in
+                    collectionView.sections.send(sections)
+                }
+            }
+        }
+
         disposeBag.bind {
-            viewModel.$filterButtons.removeDuplicates().sink { [unowned self] buttons in
-                tagsView.titles = buttons
-                guard let filter = viewModel.filter else {
-                    tagsView.selectedTagIndex = 0
-                    return
-                }
-                tagsView.selectedTagIndex = (TorrentHandle.State.filterArray.firstIndex(where: { $0 == filter }) ?? 0) + 1
+            viewModel.$category.uiSink { [unowned self] category in
+                homeState.category = category
             }
 
-            tagsView.$selectedTagIndex.sink { [unowned self] index in
-                viewModel.filter = index <= 0 ? nil : TorrentHandle.State.filterArray[index - 1]
-            }
-
-            // The filter chips are not shown; the list always shows every download.
-
-            viewModel.$hasRssNews.uiSink { [unowned self] rssHasNews in
-                let rssHasNewsImage: UIImage?
-                if #available(iOS 26, *) {
-                    rssHasNewsImage = .icRssNew.applyingSymbolConfiguration(.init(paletteColors: [.label, .systemRed]))
-                } else {
-                    rssHasNewsImage = .icRssNew.withRenderingMode(.alwaysOriginal)
-                }
-                rssButton.primaryAction = .init(title: %"rssfeed", image: rssHasNews ? rssHasNewsImage : .icRss, handler: { [unowned self] _ in
-                    viewModel.showRss()
-                })
+            viewModel.$categoryCounts.uiSink { [unowned self] counts in
+                homeState.counts = counts
             }
 
             collectionView.$selectedIndexPaths.uiSink { [unowned self] indexPaths in
@@ -267,97 +402,51 @@ private extension TorrentListViewController {
                 deleteButton.isEnabled = !items.isEmpty
             }
 
-            preferencesButton.tapPublisher.uiSink { [unowned self] _ in
-                viewModel.preferencesAction()
-            }
-
             viewModel.sortingType.combineLatest(viewModel.sortingReverced, viewModel.isGroupedByState).uiSink { [unowned self] type, reverced, grouped in
                 updateSortingMenu(with: type, reverced: reverced, isGrouped: grouped)
             }
 
+            viewModel.emptyContentType.uiSink { [unowned self] emptyType in
+                var noData = false
+                var categoryEmpty = false
+                switch emptyType {
+                case .noData: noData = true
+                case .emptyCategory, .badFilter, .badSearch: categoryEmpty = true
+                case nil: break
+                }
+                if homeState.isCategoryEmpty != categoryEmpty { homeState.isCategoryEmpty = categoryEmpty }
+                // Everything was removed: start over from "All" when downloads come back.
+                if noData, viewModel.category != .all { viewModel.category = .all }
+                setEmptyStateVisible(noData)
+            }
+        }
 
-            if #available(iOS 17.0, *) {
-                viewModel.emptyContentType.uiSink { [unowned self] emptyType in
-                    switch emptyType {
-                    case .noData:
-                        var config = UIContentUnavailableConfiguration.empty()
-                        config.image = Icon.inbox.image(52)
-                        config.imageProperties.tintColor = SColor.mint
-                        config.text = "No downloads yet"
-                        config.textProperties.font = SFont.display(24, .heavy) ?? .systemFont(ofSize: 24, weight: .heavy)
-                        config.secondaryText = "Play a video in the browser and tap the green button, or tap + to paste a link."
-                        config.secondaryTextProperties.font = SFont.ui(15) ?? .systemFont(ofSize: 15)
-                        config.secondaryTextProperties.color = SColor.text3
-                        contentUnavailableConfiguration = config
-                    case .badSearch:
-                        contentUnavailableConfiguration = UIContentUnavailableConfiguration.search()
-                    case .badFilter(let filter):
-                        var configuration = UIContentUnavailableConfiguration.empty()
-                        configuration.image = Icon.filter.image(44)
-                        configuration.imageProperties.tintColor = SColor.text3
-                        configuration.text = %"list.empty.filter.title-\(filter.name)"
-                        configuration.secondaryText = "Downloads in this state will appear here."
-                        contentUnavailableConfiguration = configuration
-                    case nil:
-                        contentUnavailableConfiguration = nil
+        // The header changes height when the activity card, the chips or the empty message come and go.
+        let failedChip = homeState.$counts.map { ($0[.failed] ?? 0) > 0 }
+        let hasDownloads = homeState.$counts.map { ($0[.all] ?? 0) > 0 }
+        Publishers.CombineLatest4(DownloadActivity.shared.$activeCount.map { $0 > 0 }, homeState.$isCategoryEmpty, hasDownloads, failedChip)
+            .map { shape in "\(shape.0)\(shape.1)\(shape.2)\(shape.3)" }
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                // After SwiftUI has laid out the new content.
+                DispatchQueue.main.async {
+                    UIView.animate(withDuration: 0.25) {
+                        self?.collectionView.collectionViewLayout.invalidateLayout()
+                        self?.collectionView.layoutIfNeeded()
                     }
                 }
             }
+            .store(in: &cancellables)
+
+        if let root = AppRootController.current {
+            let session = root.browser.session
+            Publishers.CombineLatest3(session.$tabs, session.$selectedID, root.$isBrowserVisible)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _, _, _ in self?.updateBrowserSummary() }
+                .store(in: &cancellables)
         }
-    }
-}
-
-private extension TorrentListViewController {
-    func makeUrlAlert() -> UIAlertController {
-        let alert = UIAlertController(title: "New download", message: "Paste a file link or magnet link.", preferredStyle: .alert)
-        let clipboardLink = UIPasteboard.general.string.flatMap { SharedDownloadInbox.link(in: $0) }
-
-        alert.addTextField { textField in
-            textField.placeholder = "https://example.com/file.zip"
-            textField.keyboardType = .URL
-            textField.autocapitalizationType = .none
-            textField.autocorrectionType = .no
-            textField.text = clipboardLink?.absoluteString
-        }
-
-        alert.addAction(.init(title: %"common.cancel", style: .cancel))
-        alert.addAction(.init(title: "Start download", style: .default) { [unowned self] _ in
-            guard let text = alert.textFields?.first?.text,
-                  let url = SharedDownloadInbox.link(in: text)
-            else {
-                showInvalidDownloadLink()
-                return
-            }
-
-            if url.scheme?.lowercased() == "magnet" {
-                guard let magnet = MagnetURI(with: url) else {
-                    showInvalidDownloadLink()
-                    return
-                }
-                guard !TorrentService.shared.checkTorrentExists(with: magnet.infoHashes) else {
-                    let error = UIAlertController(title: %"addTorrent.exists", message: %"addTorrent.\(magnet.infoHashes.best.hex)_exists", preferredStyle: .alert)
-                    error.addAction(.init(title: %"common.close", style: .cancel))
-                    present(error, animated: true)
-                    return
-                }
-                TorrentService.shared.addTorrent(by: magnet)
-            } else {
-                FileDownloadService.shared.add(url)
-            }
-        }, isPrimary: true)
-        return alert
-    }
-
-    func showInvalidDownloadLink() {
-        let error = UIAlertController(title: %"common.error", message: "Enter a valid HTTP, HTTPS, or magnet link.", preferredStyle: .alert)
-        error.addAction(.init(title: %"common.close", style: .cancel))
-        present(error, animated: true)
-    }
-
-    static func makeTagsView() -> TagsView {
-        let tagsView = TagsView()
-        tagsView.translatesAutoresizingMaskIntoConstraints = false
-        return tagsView
     }
 }
 

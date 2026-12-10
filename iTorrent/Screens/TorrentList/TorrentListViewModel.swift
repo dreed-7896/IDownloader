@@ -14,6 +14,34 @@ enum EmptyType {
     case noData
     case badSearch(String)
     case badFilter(TorrentHandle.State)
+    case emptyCategory(DownloadsCategory)
+}
+
+/// The filter chips above the downloads list.
+enum DownloadsCategory: String, CaseIterable, Codable {
+    case all, active, completed, failed
+
+    var title: String {
+        switch self {
+        case .all: return "All"
+        case .active: return "Active"
+        case .completed: return "Done"
+        case .failed: return "Failed"
+        }
+    }
+
+    /// The category a download in `state` belongs to (never `.all`).
+    static func of(_ state: TorrentHandle.State) -> DownloadsCategory {
+        switch state {
+        case .finished, .seeding: return .completed
+        case .storageError: return .failed
+        default: return .active
+        }
+    }
+
+    func contains(_ state: TorrentHandle.State) -> Bool {
+        self == .all || Self.of(state) == self
+    }
 }
 
 extension TorrentListViewModel {
@@ -34,6 +62,10 @@ class TorrentListViewModel: BaseViewModel {
     @Published var hasRssNews: Bool = false
     @Published var filterButtons: [String] = []
     @Published var filter: TorrentHandle.State?
+    /// The selected filter chip.
+    @Published var category: DownloadsCategory = .all
+    /// How many downloads each chip has.
+    @Published private(set) var categoryCounts: [DownloadsCategory: Int] = [:]
 
     lazy var rssSearchViewModel: RssSearchViewModel = {
         let vm = RssSearchViewModel()
@@ -86,18 +118,22 @@ class TorrentListViewModel: BaseViewModel {
                 sortingReverced,
                 isGroupedByState,
                 groupsSortingArray,
-                $filter
-            ) { _, torrentHandles, searchQuery, searchPresented, sortingType, sortingReverced, isGrouping, sortingArray, filter in
-                return (torrentHandles, searchQuery, isGrouping, sortingArray, filter, searchPresented, sortingType, sortingReverced)
+                $category
+            ) { _, torrentHandles, searchQuery, searchPresented, sortingType, sortingReverced, isGrouping, sortingArray, category in
+                return (torrentHandles, searchQuery, isGrouping, sortingArray, category, searchPresented, sortingType, sortingReverced)
             }
             .receive(on: DispatchQueue.main)
-            .map { [unowned self] handles, query, isGrouping, sortingArray, filter, searchPresented, type, reversed in
-                let torrents = makeItems(handles).filter { query.isEmpty || Self.searchFilter($0.title, by: query) }.sorted(by: type, reverced: reversed)
+            .map { [unowned self] handles, query, isGrouping, sortingArray, category, searchPresented, type, reversed in
+                let all = makeItems(handles)
+                updateCategoryCounts(all)
+                let torrents = all
+                    .filter { query.isEmpty || Self.searchFilter($0.title, by: query) }
+                    .filter { searchPresented || category.contains($0.listState) }
+                    .sorted(by: type, reverced: reversed)
                 if isGrouping {
                     return makeGroupedSections(with: torrents, by: sortingArray)
                 } else {
-                    updateFilterNames()
-                    return makeUngroupedSection(with: torrents, filter: filter, searchPresented: searchPresented)
+                    return makeUngroupedSection(with: torrents)
                 }
             }.assign(to: &$sections)
             $searchQuery.assign(to: &rssSearchViewModel.$searchQuery)
@@ -121,10 +157,12 @@ class TorrentListViewModel: BaseViewModel {
 
 extension TorrentListViewModel {
     var emptyContentType: AnyPublisher<EmptyType?, Never> {
-        Publishers.combineLatest($sections, $searchQuery, $filter) { sections, searchQuery, filter in
+        Publishers.combineLatest($sections, $searchQuery, $category) { [unowned self] sections, searchQuery, category in
+            // Nothing has been counted yet: don't flash the empty state while the list loads.
+            guard !categoryCounts.isEmpty else { return nil }
             if sections.isEmpty || sections.allSatisfy({ $0.items.isEmpty }) {
                 if !searchQuery.isEmpty { return EmptyType.badSearch(searchQuery) }
-                if let filter { return EmptyType.badFilter(filter) }
+                if category != .all, (categoryCounts[.all] ?? 0) > 0 { return EmptyType.emptyCategory(category) }
                 return EmptyType.noData
             }
             return nil
@@ -199,6 +237,14 @@ extension TorrentListViewModel {
         ])
     }
 
+    private func updateCategoryCounts(_ items: [TorrentListItemViewModel]) {
+        var counts: [DownloadsCategory: Int] = [.all: items.count]
+        for item in items {
+            counts[DownloadsCategory.of(item.listState), default: 0] += 1
+        }
+        if counts != categoryCounts { categoryCounts = counts }
+    }
+
     func updateFilterNames() {
         let items = makeItems(Array(TorrentService.shared.torrents.values))
         let dictionary = Dictionary(grouping: items, by: \.listState)
@@ -231,11 +277,8 @@ extension TorrentListViewModel {
 }
 
 private extension TorrentListViewModel {
-    func makeUngroupedSection(with torrents: [TorrentListItemViewModel], filter: TorrentHandle.State?, searchPresented: Bool) -> [MvvmCollectionSectionModel] {
-        [.init(id: "torrents", style: .platformPlain, showsSeparators: true, items: torrents.filter { torrent in
-            guard filter != nil && !searchPresented else { return true }
-            return torrent.listState == filter
-        })]
+    func makeUngroupedSection(with torrents: [TorrentListItemViewModel]) -> [MvvmCollectionSectionModel] {
+        [.init(id: "torrents", style: .platformPlain, showsSeparators: false, items: torrents)]
     }
 
     static func getStateGroupintIndex(_ state: TorrentHandle.State, from sortingArray: [TorrentHandle.State]) -> Int {
@@ -247,7 +290,7 @@ private extension TorrentListViewModel {
     func makeGroupedSections(with torrents: [TorrentListItemViewModel], by sortingArray: [TorrentHandle.State]) -> [MvvmCollectionSectionModel] {
         let dictionary = [TorrentHandle.State: [TorrentListItemViewModel]](grouping: torrents, by: \.listState)
         return dictionary.sorted { Self.getStateGroupintIndex($0.key, from: sortingArray) < Self.getStateGroupintIndex($1.key, from: sortingArray) }.map { section in
-            MvvmCollectionSectionModel(id: section.key.name, header: Self.filterTitle(section.key), style: .platformPlain, items: section.value)
+            MvvmCollectionSectionModel(id: section.key.name, header: Self.filterTitle(section.key), style: .platformPlain, showsSeparators: false, items: section.value)
         }
     }
 }

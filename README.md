@@ -1,6 +1,6 @@
 # Drift
 
-A minimal iOS web browser that saves the videos you watch, maintained by Raahat. The browser fills the app; one bottom dock holds the address bar and Back, Forward/Home, Menu, Downloads and Tabs. Downloads (everything the app did before: files, videos, torrents) opens as a sheet from the dock, and you can navigate inside it to details, files, the player and settings. Formerly Stash.
+A downloader for iOS that saves videos, files and torrents, with a built-in browser for finding videos to save, maintained by Raahat. Downloads is the home screen; the browser slides up from the **Browser** button at the bottom of it and slides back down from the browser's Downloads button. Formerly Stash.
 
 ## Install
 
@@ -18,9 +18,18 @@ https://github.com/dreed-7896/IDownloader/releases/download/nightly/source.json
 
 Every successful build on `main` publishes a new IPA; the combined source picks it up within 30 minutes. iOS/iPadOS 16 or later is required. Updating from Stash keeps your downloads and settings.
 
+## Downloads (home)
+
+- A card at the top shows what's downloading right now: how many, the combined speed and overall progress (tap it to see only active downloads)
+- Filter chips: All, Active, Done and Failed (Failed appears only when something failed), with counts
+- Each row has its thumbnail, status, size and speed, and a round pause/resume button with the progress around it; swipe to pause, resume or delete, long-press for a preview and more
+- Sort (name, date, size) and group by status from the sort button; Settings next to it; Select for batch start, pause, recheck and delete
+- A floating dock at the bottom: **Files**, **Browser** (showing the page the browser is on and how many tabs are open) and **+** to paste a web page, file or magnet link
+- First run shows how to save a video, with Paste a link and Open browser
+
 ## Browser
 
-- One bottom dock: address bar with the ad-block shield, then Back, Forward/Home, Menu, Downloads (showing the combined download speed) and Tabs. The status bar and the area around the dock take the page's own colors. It tucks away while you scroll down and sits on the keyboard while you type
+- One bottom dock: address bar with the ad-block shield, then Back, Forward/Home, Menu, Downloads (back to the Downloads screen, showing the combined download speed) and Tabs. Tabs and pages stay open while you're in Downloads. The status bar and the area around the dock take the page's own colors. It tucks away while you scroll down and sits on the keyboard while you type
 - Start page: square page thumbnails of your favorite sites, centered on screen
 - Bookmarks in folders (create, rename, move, delete), shown as square page thumbnails (taken when you save a page and refreshed when you visit it); history shows site icons
 - Dark pages: sites with their own dark theme use it, other pages get their colors remapped (no inverting); switching applies to open pages right away
@@ -62,7 +71,7 @@ Streaming-only videos (HLS/DASH or browser `blob:` players) have no single file 
 
 iOS lets a share extension open its app only through a workaround. If iOS refuses, the share card shows **Open Drift** and the link stays queued. A LiveContainer guest cannot register its own share extension; install Drift through SideStore/AltStore for its own share-sheet entry.
 
-## Downloads tab
+## Downloading
 
 - Web page video detection, with the source website saved for every download
 - Direct HTTP/HTTPS downloads with up to 16 parallel connections (4 by default) and automatic single-connection fallback

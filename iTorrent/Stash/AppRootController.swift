@@ -2,9 +2,10 @@
 //  AppRootController.swift
 //  Drift
 //
-//  The browser fills the app. Downloads opens as a sheet over it (like Aloha): a navigation
-//  stack with the downloads list at its root, from which details, files, the player and
-//  settings push in. Swipe it down or tap ⌄ to get back to the page.
+//  Downloads is the app: a navigation stack with the downloads list at its root, from which
+//  details, files, the player and settings push in. The browser is a layer on top that slides
+//  up from the Browser button at the bottom of Downloads and slides back down from the
+//  Downloads button on the browser's dock. Tabs and pages stay loaded while it is down.
 //
 
 import Combine
@@ -12,7 +13,7 @@ import LibTorrent
 import MvvmFoundation
 import UIKit
 
-/// The Downloads sheet. Screens that ask for a "detail" (built for the old split view) push here.
+/// The Downloads stack. Screens that ask for a "detail" (built for the old split view) push here.
 final class DownloadsNavigationController: BaseNavigationController {
     override func showDetailViewController(_ vc: UIViewController, sender: Any?) {
         // A wrapped controller is a new detail "root": it replaces whatever detail is open.
@@ -34,29 +35,19 @@ final class AppRootController: UIViewController {
 
     let browser = BrowserViewController()
     let downloads: DownloadsNavigationController
-    /// Running downloads.
-    @Published private(set) var activeDownloads = 0
-    /// Combined progress of running downloads (0...1), or nil when nothing with a known size is running.
-    @Published private(set) var downloadProgress: Double?
-    /// Combined download speed of everything running (bytes per second), shown on the Downloads button.
-    @Published private(set) var downloadSpeed: UInt64 = 0
-    private var subscriptions = Set<AnyCancellable>()
+    /// The browser covers Downloads.
+    @Published private(set) var isBrowserVisible = false
+
+    private var isBrowserEmbedded = false
+    /// Darkens Downloads while the browser slides over it.
+    private let dimmingView = UIView()
+    private static let cornerRadius: CGFloat = 34
 
     init(downloadsRoot: UIViewController) {
         downloads = DownloadsNavigationController()
         downloads.viewControllers = [downloadsRoot]
         super.init(nibName: nil, bundle: nil)
         Self.current = self
-        downloads.modalPresentationStyle = .pageSheet
-        if let sheet = downloads.sheetPresentationController {
-            sheet.detents = [.large()]
-            sheet.prefersGrabberVisible = true
-        }
-        let close = UIBarButtonItem(image: UIImage(systemName: "chevron.down"), primaryAction: UIAction { [weak self] _ in
-            self?.hideDownloads()
-        })
-        close.accessibilityLabel = "Back to browser"
-        downloadsRoot.navigationItem.leadingItemGroups.insert(.fixedGroup(items: [close]), at: 0)
     }
 
     @available(*, unavailable)
@@ -64,72 +55,171 @@ final class AppRootController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = SColor.bg
+        view.backgroundColor = .black
+
+        addChild(downloads)
+        downloads.view.frame = view.bounds
+        downloads.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        downloads.view.layer.cornerCurve = .continuous
+        view.addSubview(downloads.view)
+        downloads.didMove(toParent: self)
+
+        dimmingView.backgroundColor = .black
+        dimmingView.alpha = 0
+        dimmingView.isUserInteractionEnabled = false
+        dimmingView.frame = view.bounds
+        dimmingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(dimmingView)
+    }
+
+    override var childForStatusBarStyle: UIViewController? { isBrowserVisible ? browser : downloads }
+    override var childForHomeIndicatorAutoHidden: UIViewController? { isBrowserVisible ? browser : downloads }
+
+    var isShowingDownloads: Bool { !isBrowserVisible }
+
+    // MARK: - Browser layer
+
+    /// Adds the browser the first time it's opened, so launching straight into Downloads stays light.
+    private func embedBrowserIfNeeded() {
+        guard !isBrowserEmbedded else { return }
+        isBrowserEmbedded = true
         addChild(browser)
         browser.view.frame = view.bounds
         browser.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        browser.view.layer.cornerCurve = .continuous
+        browser.view.clipsToBounds = true
+        browser.view.isHidden = true
         view.addSubview(browser.view)
         browser.didMove(toParent: self)
-
-        let files = FileDownloadService.shared.updates.map { _ in () }
-        let torrents = TorrentService.shared.updateNotifier.map { _ in () }
-        Publishers.Merge(files, torrents)
-            .prepend(())
-            .throttle(for: .seconds(1), scheduler: DispatchQueue.main, latest: true)
-            .sink { [weak self] in
-                let files = FileDownloadService.shared.downloads.filter { $0.isActive || $0.state == .queued }
-                let torrents = TorrentService.shared.torrents.values.filter { $0.snapshot.friendlyState == .downloading }
-                self?.activeDownloads = files.count + torrents.count
-                var done: Double = 0
-                var total: Double = 0
-                for file in files where file.totalBytes > 0 {
-                    done += Double(file.receivedBytes)
-                    total += Double(file.totalBytes)
-                }
-                for handle in torrents {
-                    done += Double(handle.snapshot.totalWantedDone)
-                    total += Double(handle.snapshot.totalWanted)
-                }
-                self?.downloadProgress = total > 0 ? min(1, done / total) : nil
-                let fileSpeed = files.filter(\.isActive).reduce(UInt64(0)) { $0 + $1.speed }
-                let torrentSpeed = torrents.reduce(UInt64(0)) { $0 + UInt64($1.snapshot.downloadRate) }
-                self?.downloadSpeed = fileSpeed + torrentSpeed
-            }
-            .store(in: &subscriptions)
     }
 
-    override var childForStatusBarStyle: UIViewController? { browser }
-
-    var isShowingDownloads: Bool { downloads.presentingViewController != nil }
-
-    func showDownloads(completion: (() -> Void)? = nil) {
-        if isShowingDownloads {
+    /// Slides the browser up over Downloads.
+    func showBrowser(animated: Bool = true, completion: (() -> Void)? = nil) {
+        embedBrowserIfNeeded()
+        guard !isBrowserVisible else {
             completion?()
             return
         }
-        let present = { [weak self] in
-            guard let self else { return }
-            self.present(self.downloads, animated: true, completion: completion)
+        isBrowserVisible = true
+        downloads.view.endEditing(true)
+        let browserView: UIView = browser.view
+        let downloadsView: UIView = downloads.view
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        if browserView.isHidden {
+            // Start below the screen (or transparent), unless it's still on its way down.
+            if reduceMotion { browserView.alpha = 0 } else { browserView.transform = CGAffineTransform(translationX: 0, y: view.bounds.height) }
+            browserView.isHidden = false
         }
-        if presentedViewController != nil { dismiss(animated: false, completion: present) } else { present() }
+        browserView.layer.cornerRadius = Self.cornerRadius
+        downloadsView.clipsToBounds = true
+        view.isUserInteractionEnabled = false
+
+        let changes = {
+            browserView.transform = .identity
+            browserView.alpha = 1
+            if !reduceMotion {
+                downloadsView.transform = CGAffineTransform(scaleX: 0.93, y: 0.93)
+                downloadsView.layer.cornerRadius = Self.cornerRadius
+            }
+            self.dimmingView.alpha = 0.4
+            self.setNeedsStatusBarAppearanceUpdate()
+            self.setNeedsUpdateOfHomeIndicatorAutoHidden()
+        }
+        let finish = {
+            self.view.isUserInteractionEnabled = true
+            // Hiding started before this finished: leave the views to it.
+            guard self.isBrowserVisible else { return }
+            browserView.layer.cornerRadius = 0
+            // Hidden underneath: not drawn and not reachable with VoiceOver.
+            downloadsView.isHidden = true
+            UIAccessibility.post(notification: .screenChanged, argument: nil)
+            completion?()
+        }
+        guard animated else {
+            changes()
+            finish()
+            return
+        }
+        UIView.animate(withDuration: reduceMotion ? 0.25 : 0.5, delay: 0, usingSpringWithDamping: reduceMotion ? 1 : 0.92,
+                       initialSpringVelocity: 0, options: [.beginFromCurrentState, .curveEaseOut], animations: changes) { _ in finish() }
+    }
+
+    /// Slides the browser down, back to Downloads.
+    func hideBrowser(animated: Bool = true, completion: (() -> Void)? = nil) {
+        guard isBrowserVisible else {
+            completion?()
+            return
+        }
+        isBrowserVisible = false
+        browser.view.endEditing(true)
+        let browserView: UIView = browser.view
+        let downloadsView: UIView = downloads.view
+        downloadsView.isHidden = false
+        browserView.layer.cornerRadius = Self.cornerRadius
+
+        let changes = {
+            if UIAccessibility.isReduceMotionEnabled {
+                browserView.alpha = 0
+            } else {
+                browserView.transform = CGAffineTransform(translationX: 0, y: self.view.bounds.height)
+            }
+            downloadsView.transform = .identity
+            downloadsView.layer.cornerRadius = 0
+            self.dimmingView.alpha = 0
+            self.setNeedsStatusBarAppearanceUpdate()
+            self.setNeedsUpdateOfHomeIndicatorAutoHidden()
+        }
+        let finish = {
+            // Showing started again before this finished: leave the views to it.
+            guard !self.isBrowserVisible else { return }
+            browserView.isHidden = true
+            browserView.transform = .identity
+            browserView.alpha = 1
+            browserView.layer.cornerRadius = 0
+            downloadsView.clipsToBounds = false
+            UIAccessibility.post(notification: .screenChanged, argument: nil)
+            completion?()
+        }
+        guard animated else {
+            changes()
+            finish()
+            return
+        }
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0.25 : 0.42, delay: 0,
+                       usingSpringWithDamping: 1, initialSpringVelocity: 0,
+                       options: [.beginFromCurrentState, .curveEaseOut], animations: changes) { _ in finish() }
+    }
+
+    // MARK: - Navigation
+
+    /// Brings Downloads to the front: closes anything presented and slides the browser away.
+    /// `completion` runs right away (with the browser sliding down) so a pushed screen moves in together.
+    func showDownloads(completion: (() -> Void)? = nil) {
+        let reveal = { [weak self] in
+            guard let self else { return }
+            self.hideBrowser()
+            completion?()
+        }
+        if presentedViewController != nil { dismiss(animated: false, completion: reveal) } else { reveal() }
     }
 
     func hideDownloads() {
-        guard isShowingDownloads else { return }
-        downloads.dismiss(animated: true)
+        showBrowser()
     }
 
-    /// Opens `url` in a new browser tab, closing Downloads. Returns false if there's no browser.
+    /// Opens `url` in a new browser tab. Returns false if there's no browser.
     @discardableResult
     static func openInBrowser(_ url: URL) -> Bool {
         guard let current else { return false }
-        current.dismiss(animated: true)
-        current.browser.loadViewIfNeeded()
-        current.browser.open(url, inNewTab: true)
+        let open = {
+            current.showBrowser()
+            current.browser.open(url, inNewTab: true)
+        }
+        if current.presentedViewController != nil { current.dismiss(animated: true, completion: open) } else { open() }
         return true
     }
 
-    // Download screens open inside the Downloads sheet.
+    // Download screens open inside the Downloads stack.
     override func showDetailViewController(_ vc: UIViewController, sender: Any?) {
         showDownloads { [weak self] in self?.downloads.showDetailViewController(vc, sender: sender) }
     }

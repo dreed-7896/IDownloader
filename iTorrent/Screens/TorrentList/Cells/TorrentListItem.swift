@@ -4,7 +4,8 @@
 //
 //  One row of the downloads list: a rounded tile (the video's own thumbnail once it's saved,
 //  otherwise a tinted icon for its kind), the name, a soft status pill with the transfer details,
-//  and a slim rounded progress bar (one segment per connection for multi-connection files).
+//  a slim rounded progress bar (one segment per connection for multi-connection files), and a
+//  round pause/resume button with the progress around it.
 //
 
 import LibTorrent
@@ -15,6 +16,8 @@ struct TorrentListItemView: MvvmSwiftUICellProtocol {
     typealias ViewModel = TorrentListItemViewModel
 
     @ObservedObject var viewModel: TorrentListItemViewModel
+    /// Select mode: the row's own buttons step aside for the selection circle.
+    var isEditing = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
@@ -53,8 +56,14 @@ struct TorrentListItemView: MvvmSwiftUICellProtocol {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+
+            if !isEditing, viewModel.canPause || viewModel.canResume {
+                QuickActionButton(viewModel: viewModel)
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            }
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 10)
+        .animation(.easeOut(duration: 0.2), value: isEditing)
         .contentShape(Rectangle())
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button(role: .destructive) {
@@ -91,6 +100,12 @@ struct TorrentListItemView: MvvmSwiftUICellProtocol {
         cell.contentConfiguration = UIHostingConfiguration {
             Self(viewModel: itemIdentifier)
         }
+        // Rebuilt when the cell enters or leaves select mode, so the row can hide its own button.
+        cell.configurationUpdateHandler = { cell, state in
+            cell.contentConfiguration = UIHostingConfiguration {
+                Self(viewModel: itemIdentifier, isEditing: state.isEditing)
+            }
+        }
 
         var config: UIBackgroundConfiguration
         if #available(iOS 18.0, visionOS 2.0, *) {
@@ -113,16 +128,52 @@ struct TorrentListItemView: MvvmSwiftUICellProtocol {
 
 // MARK: - Pieces
 
+/// Pause while it downloads, resume (or retry) when it's stopped; the ring shows the progress.
+private struct QuickActionButton: View {
+    @ObservedObject var viewModel: TorrentListItemViewModel
+
+    private static let side: CGFloat = 38
+
+    var body: some View {
+        let pausing = viewModel.canPause
+        let failed = viewModel.listState == .storageError
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            if pausing { viewModel.pause() } else { viewModel.resume() }
+        } label: {
+            ZStack {
+                Circle().fill(Color.sS2)
+                Circle().strokeBorder(Color.sBorder, lineWidth: 1)
+                if pausing {
+                    Circle()
+                        .trim(from: 0, to: CGFloat(max(0.02, min(1, viewModel.progress))))
+                        .stroke(viewModel.stateColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .padding(1.25)
+                        .animation(.easeOut(duration: 0.35), value: viewModel.progress)
+                }
+                (pausing ? Icon.pause : failed ? Icon.refresh : Icon.play).view(16)
+                    .foregroundStyle(pausing ? Color.sText : failed ? Color.sCoral : Color.sMint)
+            }
+            .frame(width: Self.side, height: Self.side)
+            .contentShape(Circle())
+        }
+        .buttonStyle(DriftPressStyle())
+        .accessibilityLabel(pausing ? "Pause" : failed ? "Retry" : "Resume")
+        .accessibilityValue(pausing ? "\(Int(viewModel.progress * 100)) percent" : "")
+    }
+}
+
 /// The leading tile: the saved video's thumbnail when there is one, else a tinted kind icon.
 private struct DownloadTile: View {
     @ObservedObject var viewModel: TorrentListItemViewModel
     @Environment(\.displayScale) private var displayScale
     @State private var thumbnail: UIImage?
 
-    private static let side: CGFloat = 52
+    private static let side: CGFloat = 56
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         ZStack {
             shape.fill(viewModel.kindTint.opacity(0.16))
             if let thumbnail {
