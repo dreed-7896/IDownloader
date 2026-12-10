@@ -11,6 +11,7 @@ import UIKit
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        adoptIconAccentIfNeeded()
         StashTheme.install()
         registerFirebase()
         registerPushNotifications(application)
@@ -51,5 +52,17 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
         guard identifier == FileDownloadService.sessionIdentifier else { completionHandler(); return }
         FileDownloadService.shared.backgroundCompletion = completionHandler
+    }
+}
+
+private extension AppDelegate {
+    /// The accent became the app icon's green: switch to it once, whatever was picked before.
+    /// A color picked from now on stays.
+    func adoptIconAccentIfNeeded() {
+        let defaults = UserDefaults.itorrentGroup
+        let key = "accentFollowsIcon"
+        guard !defaults.bool(forKey: key) else { return }
+        defaults.set(true, forKey: key)
+        PreferencesStorage.shared.tintColor = .accent
     }
 }

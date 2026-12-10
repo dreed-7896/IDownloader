@@ -3,7 +3,7 @@
 //  Stash
 //
 //  Stash shares Midoku's boxy look: square corners, a near-black dark palette, Inter for text,
-//  Bricolage Grotesque for headings and JetBrains Mono for labels. Stash's own accent is mint.
+//  Bricolage Grotesque for headings and JetBrains Mono for labels. The accent is the app icon's green.
 //
 
 import CoreText
@@ -40,7 +40,7 @@ enum SColor {
     static let divider = UIColor { $0.userInterfaceStyle == .dark ? UIColor.white.withAlphaComponent(0.06) : UIColor.black.withAlphaComponent(0.07) }
     /// Floating chrome (dock, toasts) shadow; lighter in light mode.
     static let shadow = UIColor { $0.userInterfaceStyle == .dark ? UIColor.black.withAlphaComponent(0.45) : UIColor.black.withAlphaComponent(0.14) }
-    /// The accent: the user's tint color (Stash mint by default).
+    /// The accent: the user's tint color (the app icon's green, #618532, by default).
     static var mint: UIColor { PreferencesStorage.shared.tintColor }
     static let amber = rgb(0xFFB547)
     static let coral = rgb(0xFF6B5E)
