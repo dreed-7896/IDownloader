@@ -22,6 +22,9 @@ final class DownloadsHomeState: ObservableObject {
     @Published var tabCount = 1
     /// The list rows' side margin, so the header lines up with them.
     @Published var horizontalInset: CGFloat = 16
+    /// The search field is open: the header shows only the "no results" message when needed.
+    @Published var isSearching = false
+    @Published var searchQuery = ""
 
     var onSelectCategory: (DownloadsCategory) -> Void = { _ in }
 
@@ -36,7 +39,7 @@ struct DownloadsHeaderView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if activity.activeCount > 0 {
+            if activity.activeCount > 0, !state.isSearching {
                 Button { state.onSelectCategory(.active) } label: {
                     ActivityCard(count: activity.activeCount, speed: activity.speed, progress: activity.progress)
                 }
@@ -44,7 +47,7 @@ struct DownloadsHeaderView: View {
                 .padding(.horizontal, state.horizontalInset)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
-            if state.count(.all) > 0 {
+            if state.count(.all) > 0, !state.isSearching {
                 chips
             }
             if state.isCategoryEmpty {
@@ -56,6 +59,7 @@ struct DownloadsHeaderView: View {
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(.easeOut(duration: 0.25), value: activity.activeCount > 0)
+        .animation(.easeOut(duration: 0.2), value: state.isSearching)
     }
 
     private var visibleCategories: [DownloadsCategory] {
@@ -90,10 +94,14 @@ struct DownloadsHeaderView: View {
     }
 
     private var emptyCategory: some View {
-        let copy = Self.emptyCopy(for: state.category)
+        let query = state.searchQuery.trimmingCharacters(in: .whitespaces)
+        let copy = query.isEmpty
+            ? Self.emptyCopy(for: state.category)
+            : (icon: Icon.search, title: "No results", detail: "Nothing in your downloads matches “\(query)”.")
         let icon = copy.icon
         let title = copy.title
         let detail = copy.detail
+        let showsAll = query.isEmpty && state.category != .all
         return VStack(spacing: 10) {
             icon.view(30)
                 .foregroundStyle(Color.sText3)
@@ -108,10 +116,12 @@ struct DownloadsHeaderView: View {
                     .foregroundStyle(Color.sText3)
                     .multilineTextAlignment(.center)
             }
-            Button("Show all downloads") { state.onSelectCategory(.all) }
-                .font(.sInter(14, .semibold))
-                .foregroundStyle(Color.sMint)
-                .padding(.top, 4)
+            if showsAll {
+                Button("Show all downloads") { state.onSelectCategory(.all) }
+                    .font(.sInter(14, .semibold))
+                    .foregroundStyle(Color.sMint)
+                    .padding(.top, 4)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 48)

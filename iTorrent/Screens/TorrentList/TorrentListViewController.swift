@@ -56,6 +56,7 @@ class TorrentListViewController<VM: TorrentListViewModel>: BaseViewController<VM
     private let rehashButton = UIBarButtonItem()
     private let deleteButton = UIBarButtonItem()
 
+    private let searchController = TLSearchController(searchResultsController: nil)
     private let homeState = DownloadsHomeState()
     private var cancellables = Set<AnyCancellable>()
 
@@ -94,6 +95,7 @@ class TorrentListViewController<VM: TorrentListViewModel>: BaseViewController<VM
         }
 
         setupBarItems()
+        setupSearch()
         installHeader()
         setupDock()
         setupEmptyState()
@@ -165,6 +167,16 @@ private extension TorrentListViewController {
             viewModel.deleteAllSelected(at: collectionView.indexPathsForSelectedItems ?? [])
         })
         toolbarItems = []
+    }
+
+    /// Pull down to search; while searching, every download is searched whatever chip is selected.
+    func setupSearch() {
+        searchController.obscuresBackgroundDuringPresentation = false
+        searchController.searchBar.placeholder = "Search downloads"
+        searchController.searchBar.autocapitalizationType = .none
+        navigationItem.searchController = searchController
+        navigationItem.hidesSearchBarWhenScrolling = true
+        definesPresentationContext = true
     }
 
     /// The header (activity card and filter chips) scrolls with the list, above its first row.
@@ -390,6 +402,21 @@ private extension TorrentListViewController {
                 homeState.category = category
             }
 
+            NotificationCenter.default.publisher(for: UITextField.textDidChangeNotification, object: searchController.searchBar.searchTextField)
+                .uiSink { [unowned self] _ in
+                    viewModel.searchQuery = searchController.searchBar.text ?? ""
+                }
+
+            searchController.isActivePublisher.removeDuplicates().uiSink { [unowned self] isActive in
+                viewModel.searchPresented = isActive
+                homeState.isSearching = isActive
+                if !isActive { viewModel.searchQuery = "" }
+            }
+
+            viewModel.$searchQuery.uiSink { [unowned self] query in
+                homeState.searchQuery = query
+            }
+
             viewModel.$categoryCounts.uiSink { [unowned self] counts in
                 homeState.counts = counts
             }
@@ -425,7 +452,8 @@ private extension TorrentListViewController {
         let failedChip = homeState.$counts.map { ($0[.failed] ?? 0) > 0 }
         let hasDownloads = homeState.$counts.map { ($0[.all] ?? 0) > 0 }
         Publishers.CombineLatest4(DownloadActivity.shared.$activeCount.map { $0 > 0 }, homeState.$isCategoryEmpty, hasDownloads, failedChip)
-            .map { shape in "\(shape.0)\(shape.1)\(shape.2)\(shape.3)" }
+            .combineLatest(homeState.$isSearching)
+            .map { shape, searching in "\(shape.0)\(shape.1)\(shape.2)\(shape.3)\(searching)" }
             .removeDuplicates()
             .dropFirst()
             .receive(on: DispatchQueue.main)

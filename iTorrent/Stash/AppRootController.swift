@@ -203,10 +203,6 @@ final class AppRootController: UIViewController {
         if presentedViewController != nil { dismiss(animated: false, completion: reveal) } else { reveal() }
     }
 
-    func hideDownloads() {
-        showBrowser()
-    }
-
     /// Opens `url` in a new browser tab. Returns false if there's no browser.
     @discardableResult
     static func openInBrowser(_ url: URL) -> Bool {

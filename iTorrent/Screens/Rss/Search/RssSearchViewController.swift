@@ -26,7 +26,7 @@ class RssSearchViewController<VM: RssSearchViewModel>: BaseCollectionViewControl
                         var configuration = UIContentUnavailableConfiguration.search()
                         configuration.text = %"noContent.search.\(search)"
                         contentUnavailableConfiguration = configuration
-                    case .badFilter:
+                    case .badFilter, .emptyCategory:
                         contentUnavailableConfiguration = UIContentUnavailableConfiguration.empty()
                     case nil:
                         contentUnavailableConfiguration = nil
